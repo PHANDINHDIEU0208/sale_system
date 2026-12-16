@@ -1,0 +1,6 @@
+{
+  "name": "OneSupport",
+  "description": "Nền tảng Hỗ trợ Nghiệp vụ & Tri thức Tập trung dành cho Đơn vị Kinh doanh (ĐVKD)",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
