@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import { createInitialStoreState, type StoreState, type StoredUser } from './seed.ts';
+import { loadJarvisXFaqsFromMarkdown } from './faqImporter.ts';
 import type {
   FaqRecord,
   RequestHistoryRecord,
@@ -60,6 +61,38 @@ class OneSupportRepository {
       this.state = createInitialStoreState();
       this.persistSync();
     }
+    this.ensureJarvisXFaqsMerged();
+  }
+
+  private ensureJarvisXFaqsMerged(): void {
+    const imported = loadJarvisXFaqsFromMarkdown();
+    if (imported.length === 0) return;
+    const existingIds = new Set(this.state.faqs.map((f) => f.faqId));
+    let changed = false;
+    for (const faq of imported) {
+      if (!existingIds.has(faq.faqId)) {
+        this.state.faqs.push(faq);
+        existingIds.add(faq.faqId);
+        changed = true;
+      }
+    }
+    if (this.state.faqSeq < 150) {
+      this.state.faqSeq = 150;
+      changed = true;
+    }
+    if (changed) {
+      this.persistSync();
+    }
+  }
+
+  public nextFaqId(draft: StoreState): string {
+    const existingIds = new Set(draft.faqs.map((f) => f.faqId));
+    let candidate = '';
+    do {
+      draft.faqSeq += 1;
+      candidate = `FAQ-${String(draft.faqSeq).padStart(4, '0')}`;
+    } while (existingIds.has(candidate));
+    return candidate;
   }
 
   private persistSync(): void {
@@ -124,10 +157,16 @@ class OneSupportRepository {
     });
 
     if (!normQuery) {
-      return candidates.map((faq) => ({
+      const sorted = [...candidates].sort((a, b) => {
+        const aConfirmed = a.confirmStatus === 'Confirmed' && isFaqEffectiveNow(a) ? 1 : 0;
+        const bConfirmed = b.confirmStatus === 'Confirmed' && isFaqEffectiveNow(b) ? 1 : 0;
+        if (bConfirmed !== aConfirmed) return bConfirmed - aConfirmed;
+        return a.faqId.localeCompare(b.faqId);
+      });
+      return sorted.map((faq) => ({
         faq,
         score: faq.confirmStatus === 'Confirmed' && isFaqEffectiveNow(faq) ? 80 : 40,
-        matchedReasons: ['Lọc theo danh mục/trạng thái'],
+        matchedReasons: [`Nhóm: ${faq.category}`],
         confidence: 'medium' as const,
         isEffectiveNow: isFaqEffectiveNow(faq),
       }));
@@ -141,8 +180,9 @@ class OneSupportRepository {
 
       const normQuestion = normalizeVietnamese(faq.question);
       const normAnswer = normalizeVietnamese(faq.answer);
-      const normCategory = normalizeVietnamese(`${faq.category} ${faq.subCategory} ${faq.processStep}`);
+      const normCategory = normalizeVietnamese(`${faq.category} ${faq.subCategory} ${faq.processStep} ${faq.ownerUnit}`);
       const normProduct = normalizeVietnamese(faq.product);
+      const normNotes = normalizeVietnamese(faq.notes || '');
       const normCodes = faq.errorCodes.map((c) => normalizeVietnamese(c));
       const normKeywords = faq.keywords.map((k) => normalizeVietnamese(k));
       const normSynonyms = faq.synonyms.map((s) => normalizeVietnamese(s));
@@ -204,6 +244,10 @@ class OneSupportRepository {
           score += 8;
           tokenHits++;
           reasons.add('Khớp nội dung hướng dẫn');
+        } else if (normNotes.includes(token)) {
+          score += 6;
+          tokenHits++;
+          reasons.add('Khớp ghi chú vận hành');
         }
       }
 

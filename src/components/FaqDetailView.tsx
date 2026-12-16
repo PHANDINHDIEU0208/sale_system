@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Compass,
   FileText,
+  HelpCircle,
   History,
   Paperclip,
   ShieldAlert,
@@ -154,6 +155,18 @@ export function FaqDetailView({
                 <strong>Phần chưa chốt chính thức:</strong> {faq.unresolvedPortion}
               </p>
             )}
+          </div>
+        </div>
+      )}
+
+      {faq.confirmStatus === 'No Answer' && (
+        <div className="flex items-start gap-3 rounded-xl border border-slate-300 bg-slate-100 p-4 text-sm text-slate-900">
+          <HelpCircle className="mt-0.5 h-5 w-5 shrink-0 text-slate-600" />
+          <div>
+            <p className="font-semibold">Câu hỏi chưa có câu trả lời xác nhận chính thức.</p>
+            <p className="mt-1 text-xs text-slate-700">
+              Không tự suy đoán quy trình hoặc chính sách khi xử lý hồ sơ thực tế. Vui lòng nhấn “Vẫn cần hỗ trợ” để chuyển yêu cầu tới đầu mối chuyên trách giải đáp.
+            </p>
           </div>
         </div>
       )}
@@ -320,8 +333,22 @@ export function FaqDetailView({
               </div>
               <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
                 <dt className="text-slate-500">Phiên bản</dt>
-                <dd className="text-right font-mono tabular-nums text-slate-900">v{faq.versionCurrent}</dd>
+                <dd className="text-right font-mono tabular-nums text-slate-900">
+                  v{faq.versionLabel || faq.versionCurrent}
+                </dd>
               </div>
+              {faq.operationalStatus && (
+                <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+                  <dt className="text-slate-500">Trạng thái vận hành</dt>
+                  <dd className="text-right font-medium text-slate-900">{faq.operationalStatus}</dd>
+                </div>
+              )}
+              {faq.applicableScope && (
+                <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+                  <dt className="text-slate-500">Phạm vi áp dụng</dt>
+                  <dd className="text-right font-medium text-slate-900">{faq.applicableScope}</dd>
+                </div>
+              )}
               <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
                 <dt className="text-slate-500">Hiệu lực từ – đến</dt>
                 <dd className="text-right font-mono tabular-nums text-slate-900">
@@ -332,6 +359,12 @@ export function FaqDetailView({
                 <dt className="text-slate-500">Rà soát gần nhất</dt>
                 <dd className="text-right font-mono tabular-nums text-slate-900">{formatDate(faq.lastReviewedAt)}</dd>
               </div>
+              {faq.contactChannel && (
+                <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
+                  <dt className="text-slate-500">Đầu mối phụ trách</dt>
+                  <dd className="text-right font-medium text-slate-900">{faq.contactChannel}</dd>
+                </div>
+              )}
               <div className="flex justify-between gap-2">
                 <dt className="text-slate-500">Đầu mối chuyển tiếp</dt>
                 <dd className="text-right font-medium text-emerald-800">
@@ -339,6 +372,12 @@ export function FaqDetailView({
                 </dd>
               </div>
             </dl>
+            {faq.notes && (
+              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+                <span className="font-semibold text-slate-900">Ghi chú quản trị: </span>
+                {faq.notes}
+              </div>
+            )}
           </div>
 
           {relatedFaqs.length > 0 && (

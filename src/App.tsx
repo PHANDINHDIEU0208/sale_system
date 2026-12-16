@@ -6,6 +6,7 @@ import {
   BookOpen,
   ClipboardList,
   Compass,
+  FileSpreadsheet,
   GitBranch,
   Home,
   Inbox,
@@ -21,6 +22,7 @@ import { apiFetch, setAuthToken } from './lib/api';
 import { AuthPanel } from './components/AuthPanel';
 import { HomeAndSearch } from './components/HomeAndSearch';
 import { FaqDetailView } from './components/FaqDetailView';
+import { GoogleSheetsPanel } from './components/GoogleSheetsPanel';
 import {
   CreateRequestView,
   GuidedSupportView,
@@ -51,7 +53,8 @@ type ViewId =
   | 'ho-workspace'
   | 'knowledge-admin'
   | 'routing-admin'
-  | 'dashboard';
+  | 'dashboard'
+  | 'sheets';
 
 const VIEW_TITLES: Record<ViewId, string> = {
   home: 'Trang chủ & Tra cứu',
@@ -66,6 +69,7 @@ const VIEW_TITLES: Record<ViewId, string> = {
   'knowledge-admin': 'Quản trị Tri thức',
   'routing-admin': 'Phân luồng & Phân quyền',
   dashboard: 'Bảng điều khiển Quản trị',
+  sheets: 'Cơ sở dữ liệu Google Sheets',
 };
 
 export default function App() {
@@ -82,6 +86,7 @@ export default function App() {
   // Navigation context state
   const [searchQuery, setSearchQuery] = useState('');
   const [searchProduct, setSearchProduct] = useState('ALL');
+  const [searchCategory, setSearchCategory] = useState('ALL');
   const [selectedFaqId, setSelectedFaqId] = useState<string>('FAQ-001');
   const [requestPrefill, setRequestPrefill] = useState<RequestPrefill>({});
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
@@ -161,6 +166,7 @@ export default function App() {
     { id: 'knowledge-admin', label: 'Quản trị Tri thức', Icon: Shield, visible: Boolean(canSeeKnowledgeAdmin) },
     { id: 'routing-admin', label: 'Phân luồng & Quyền', Icon: GitBranch, visible: Boolean(canSeeRoutingAdmin) },
     { id: 'dashboard', label: 'Bảng điều khiển', Icon: BarChart3, visible: Boolean(canSeeDashboard) },
+    { id: 'sheets', label: 'Google Sheets', Icon: FileSpreadsheet, visible: true },
   ];
 
   return (
@@ -356,9 +362,11 @@ export default function App() {
                 mode={view}
                 initialQuery={searchQuery}
                 initialProduct={searchProduct}
-                onNavigateSearch={(q, p) => {
+                initialCategory={searchCategory}
+                onNavigateSearch={(q, p, c) => {
                   setSearchQuery(q);
                   setSearchProduct(p);
+                  setSearchCategory(c ?? 'ALL');
                   navigate('search');
                 }}
                 onOpenFaq={(faqId) => {
@@ -498,6 +506,14 @@ export default function App() {
               <ManagementDashboardView
                 currentUser={currentUser}
                 onRequireLogin={() => setShowAuthModal(true)}
+              />
+            )}
+
+            {view === 'sheets' && (
+              <GoogleSheetsPanel
+                currentUser={currentUser}
+                onRequireAppLogin={() => setShowAuthModal(true)}
+                onGoKnowledgeAdmin={() => navigate('knowledge-admin')}
               />
             )}
           </main>

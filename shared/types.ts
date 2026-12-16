@@ -88,6 +88,11 @@ export interface FaqRecord {
   approvedDate: string;
   source: string;
   versionCurrent: number;
+  versionLabel?: string;
+  operationalStatus?: string;
+  applicableScope?: string;
+  contactChannel?: string;
+  notes?: string;
   validFrom: string;
   validTo: string;
   lastReviewedAt: string;

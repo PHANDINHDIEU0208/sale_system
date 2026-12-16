@@ -289,19 +289,51 @@ export function createApiRouter(): express.Router {
       }));
 
     const popularSearches = [
+      'BIO_CARD_134',
+      'DA12_005',
       'ERR-CC-403',
-      'JX-504',
-      'ERR-UPL-902',
-      'ERR-OD-205',
-      'miễn phí thường niên',
-      'tự doanh UPL',
+      'WA_LOAN_OPEN',
+      'lập lịch trả nợ',
+      'NFC',
     ];
+
+    const categoryOrder = [
+      'IT',
+      'KYC / eKYC',
+      'Nhập liệu hồ sơ',
+      'Sản phẩm / Chính sách',
+      'CPC / Thẩm định',
+      'LOS / Giải ngân',
+      'Quy trình phối hợp',
+      'Cập nhật hệ thống',
+      'Dữ liệu & Báo cáo',
+    ];
+    const catMap = new Map<string, { name: string; count: number; confirmedCount: number }>();
+    for (const f of store.faqs) {
+      const name = f.category || 'Khác';
+      const entry = catMap.get(name) || { name, count: 0, confirmedCount: 0 };
+      entry.count += 1;
+      if (f.confirmStatus === 'Confirmed' && isFaqEffectiveNow(f)) {
+        entry.confirmedCount += 1;
+      }
+      catMap.set(name, entry);
+    }
+    const faqCategories = Array.from(catMap.values()).sort((a, b) => {
+      const ia = categoryOrder.indexOf(a.name);
+      const ib = categoryOrder.indexOf(b.name);
+      if (ia !== -1 && ib !== -1) return ia - ib;
+      if (ia !== -1) return -1;
+      if (ib !== -1) return 1;
+      return b.count - a.count;
+    });
 
     res.json({
       recentFaqs,
       activeIncidents,
       popularSearches,
       routingOwners: store.routingOwners,
+      totalFaqCount: store.faqs.length,
+      faqCategories,
     });
   });
 
@@ -339,10 +371,38 @@ export function createApiRouter(): express.Router {
       });
     }
 
+    const store = repo.getSnapshot();
+    const categoryOrder = [
+      'IT',
+      'KYC / eKYC',
+      'Nhập liệu hồ sơ',
+      'Sản phẩm / Chính sách',
+      'CPC / Thẩm định',
+      'LOS / Giải ngân',
+      'Quy trình phối hợp',
+      'Cập nhật hệ thống',
+      'Dữ liệu & Báo cáo',
+    ];
+    const catCounts = new Map<string, number>();
+    for (const f of store.faqs) {
+      catCounts.set(f.category, (catCounts.get(f.category) || 0) + 1);
+    }
+    const categories = Array.from(catCounts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => {
+        const ia = categoryOrder.indexOf(a.name);
+        const ib = categoryOrder.indexOf(b.name);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return b.count - a.count;
+      });
+
     res.json({
       query,
       total: results.length,
       results,
+      categories,
       isLowConfidence: results.length > 0 && results.every((r) => r.confidence === 'low'),
     });
   });
@@ -1083,8 +1143,7 @@ export function createApiRouter(): express.Router {
     }
 
     const created = await repo.mutate((draft) => {
-      draft.faqSeq += 1;
-      const faqId = `FAQ-${String(draft.faqSeq).padStart(3, '0')}`;
+      const faqId = repo.nextFaqId(draft);
       const nowIso = new Date().toISOString();
       const newFaq: FaqRecord = {
         faqId,
@@ -1341,8 +1400,7 @@ export function createApiRouter(): express.Router {
       const createdIds: string[] = [];
       const nowIso = new Date().toISOString();
       for (const r of validRows) {
-        draft.faqSeq += 1;
-        const faqId = `FAQ-${String(draft.faqSeq).padStart(3, '0')}`;
+        const faqId = repo.nextFaqId(draft);
         draft.faqs.unshift({
           faqId,
           product: r.product || 'CC',
@@ -1727,6 +1785,187 @@ export function createApiRouter(): express.Router {
         },
       ],
     });
+  });
+
+  // Google Sheets Pilot Data Snapshot (Role-restricted: least-privilege access per FR-09)
+  router.get('/sheets/snapshot', requireRole(['ADMIN', 'PTKD', 'BDM', 'MANAGEMENT']), (_req, res) => {
+    const store = repo.getSnapshot();
+
+    const tables: Record<string, (string | number | boolean)[][]> = {
+      FAQ_MASTER: [
+        [
+          'FAQ_ID',
+          'PRODUCT',
+          'CATEGORY',
+          'PROCESS_STEP',
+          'QUESTION',
+          'ANSWER',
+          'OWNER_UNIT',
+          'CONFIRM_STATUS',
+          'PUBLISH_STATUS',
+          'VERSION_CURRENT',
+          'VALID_FROM',
+          'VALID_TO',
+          'SOURCE',
+        ],
+        ...store.faqs.map((f) => [
+          f.faqId,
+          f.product,
+          f.category,
+          f.processStep,
+          f.question,
+          f.answer,
+          f.ownerUnit,
+          f.confirmStatus,
+          f.publishStatus,
+          f.versionCurrent,
+          f.validFrom,
+          f.validTo,
+          f.source,
+        ]),
+      ],
+      ROUTING_MASTER: [
+        [
+          'OWNER_ID',
+          'OWNER_NAME',
+          'OWNER_UNIT',
+          'CONTACT_CHANNEL',
+          'IS_PILOT_PLACEHOLDER',
+          'ACTIVE_FLAG',
+          'EFFECTIVE_FROM',
+          'EFFECTIVE_TO',
+        ],
+        ...store.routingOwners.map((o) => [
+          o.ownerId,
+          o.ownerName,
+          o.ownerUnit,
+          o.contactChannel,
+          o.isPilotPlaceholder,
+          o.activeFlag,
+          o.effectiveFrom,
+          o.effectiveTo,
+        ]),
+      ],
+      ROUTING_RULES: [
+        [
+          'RULE_ID',
+          'PRODUCT',
+          'PROCESS_STEP',
+          'ISSUE_TYPE',
+          'ERROR_CODE_PATTERN',
+          'OWNER_ID',
+          'PRIORITY',
+          'ACTIVE_FLAG',
+          'RULE_VERSION',
+        ],
+        ...store.routingRules.map((r) => [
+          r.ruleId,
+          r.product,
+          r.processStep,
+          r.issueType,
+          r.errorCodePattern,
+          r.ownerId,
+          r.priority,
+          r.activeFlag,
+          r.ruleVersion,
+        ]),
+      ],
+      SUPPORT_REQUESTS: [
+        [
+          'REQUEST_ID',
+          'BUSINESS_UNIT',
+          'CHANNEL',
+          'PRODUCT',
+          'PROCESS_STEP',
+          'ISSUE_TYPE',
+          'TITLE',
+          'ERROR_CODE',
+          'OWNER_ID',
+          'STATUS',
+          'PRIORITY',
+          'SLA_DUE_AT',
+          'CREATED_AT',
+        ],
+        ...store.requests.map((r) => [
+          r.requestId,
+          r.businessUnit,
+          r.channel,
+          r.product,
+          r.processStep,
+          r.issueType,
+          redactSensitiveText(r.title),
+          r.errorCode,
+          r.ownerId,
+          r.status,
+          r.priority,
+          r.slaDueAt,
+          r.createdAt,
+        ]),
+      ],
+      REQUEST_HISTORY: [
+        [
+          'HISTORY_ID',
+          'REQUEST_ID',
+          'ACTION_TYPE',
+          'OLD_STATUS',
+          'NEW_STATUS',
+          'ACTION_ROLE',
+          'VISIBILITY',
+          'ACTION_TIMESTAMP',
+        ],
+        ...store.requestHistory.map((h) => [
+          h.historyId,
+          h.requestId,
+          h.actionType,
+          h.oldStatus || '',
+          h.newStatus,
+          h.actionRole,
+          h.visibility,
+          h.actionTimestamp,
+        ]),
+      ],
+      INCIDENT_MASTER: [
+        [
+          'INCIDENT_ID',
+          'TITLE',
+          'PRODUCT',
+          'PROCESS_STEP',
+          'ERROR_CODE',
+          'STATUS',
+          'OWNER_ID',
+          'AFFECTED_UNIT_COUNT',
+          'DETECTED_AT',
+        ],
+        ...store.incidents.map((i) => [
+          i.incidentId,
+          redactSensitiveText(i.title),
+          i.product,
+          i.processStep,
+          i.errorCode,
+          i.status,
+          i.ownerId,
+          i.affectedUnits.length,
+          i.detectedAt,
+        ]),
+      ],
+    };
+
+    res.json({
+      generatedAt: new Date().toISOString(),
+      tables,
+    });
+  });
+
+  router.post('/sheets/audit-sync', requireRole(['ADMIN', 'PTKD', 'BDM']), async (req: AuthedRequest, res) => {
+    const user = req.user!;
+    const spreadsheetId = String(req.body?.spreadsheetId || '').trim();
+    const action = String(req.body?.action || 'SYNC_TO_SHEETS').trim();
+    const summary = String(req.body?.summary || 'Đồng bộ dữ liệu với Google Sheets').slice(0, 300);
+
+    await repo.mutate((draft) => {
+      repo.pushAudit(draft, user, action, 'GOOGLE_SHEETS', spreadsheetId || 'N/A', summary);
+    });
+    res.json({ ok: true });
   });
 
   return router;

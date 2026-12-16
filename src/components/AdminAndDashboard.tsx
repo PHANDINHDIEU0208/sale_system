@@ -78,6 +78,12 @@ export function KnowledgeAdminView({
   // Version viewer
   const [selectedFaqForVersions, setSelectedFaqForVersions] = useState<FaqRecord | null>(null);
 
+  // Admin table search & filter
+  const [adminQuery, setAdminQuery] = useState('');
+  const [adminCategory, setAdminCategory] = useState('ALL');
+  const [adminConfirm, setAdminConfirm] = useState('ALL');
+  const [adminPage, setAdminPage] = useState(1);
+
   // CSV Import Preview
   const [showImport, setShowImport] = useState(false);
   const [csvText, setCsvText] = useState(
@@ -503,6 +509,58 @@ export function KnowledgeAdminView({
         </form>
       )}
 
+      {/* Filter bar for 150+ FAQs */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="text"
+            value={adminQuery}
+            onChange={(e) => {
+              setAdminQuery(e.target.value);
+              setAdminPage(1);
+            }}
+            placeholder="Lọc theo mã FAQ, câu hỏi, chủ đề…"
+            className="w-64 rounded-lg border border-slate-300 px-3 py-1.5 text-xs text-slate-900"
+          />
+          <select
+            value={adminCategory}
+            onChange={(e) => {
+              setAdminCategory(e.target.value);
+              setAdminPage(1);
+            }}
+            aria-label="Lọc nhóm FAQ"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          >
+            <option value="ALL">Tất cả nhóm ({faqs.length})</option>
+            {Array.from(new Set(faqs.map((f) => f.category))).map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+          <select
+            value={adminConfirm}
+            onChange={(e) => {
+              setAdminConfirm(e.target.value);
+              setAdminPage(1);
+            }}
+            aria-label="Lọc trạng thái xác nhận"
+            className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          >
+            <option value="ALL">Mọi trạng thái xác nhận</option>
+            <option value="Confirmed">Đã xác nhận</option>
+            <option value="Partially Confirmed">Xác nhận một phần</option>
+            <option value="Pending">Đang chờ xác nhận</option>
+            <option value="Conflicting">Có xung đột</option>
+            <option value="No Answer">Chưa có câu trả lời</option>
+            <option value="Expired">Đã hết hiệu lực</option>
+          </select>
+        </div>
+        <span className="text-slate-500 tabular-nums">
+          Tổng kho tri thức: <strong className="text-slate-900">{faqs.length}</strong> FAQ
+        </span>
+      </div>
+
       {/* FAQ Master Dense Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white">
         <div className="overflow-x-auto">
@@ -524,8 +582,35 @@ export function KnowledgeAdminView({
                     Đang tải dữ liệu...
                   </td>
                 </tr>
-              ) : (
-                faqs.map((faq) => {
+              ) : (() => {
+                const normQ = adminQuery.trim().toLowerCase();
+                const filtered = faqs.filter((f) => {
+                  if (adminCategory !== 'ALL' && f.category !== adminCategory) return false;
+                  if (adminConfirm !== 'ALL' && f.confirmStatus !== adminConfirm) return false;
+                  if (
+                    normQ &&
+                    !`${f.faqId} ${f.question} ${f.subCategory} ${f.ownerUnit} ${f.errorCodes.join(' ')}`
+                      .toLowerCase()
+                      .includes(normQ)
+                  ) {
+                    return false;
+                  }
+                  return true;
+                });
+                const pageSize = 25;
+                const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+                const safePage = Math.min(adminPage, totalPages);
+                const pageItems = filtered.slice((safePage - 1) * pageSize, safePage * pageSize);
+                if (pageItems.length === 0) {
+                  return (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
+                        Không có FAQ nào khớp với bộ lọc hiện tại.
+                      </td>
+                    </tr>
+                  );
+                }
+                return pageItems.map((faq) => {
                   const allApproved = faq.approvalChain.every((s) => s.status === 'Approved');
                   const nextPending = faq.approvalChain.find((s) => s.status === 'Pending');
                   const canPtkdOrAdmin = currentUser.role === 'PTKD' || currentUser.role === 'ADMIN';
@@ -543,7 +628,7 @@ export function KnowledgeAdminView({
                       <td className="max-w-xs px-4 py-3 align-top">
                         <p className="font-medium text-slate-900 line-clamp-2">{faq.question}</p>
                         <p className="mt-1 text-slate-500">
-                          {faq.product} · {faq.processStep} · {faq.contentType}
+                          {faq.category} · {faq.processStep} · {faq.contentType}
                         </p>
                       </td>
                       <td className="px-4 py-3 align-top">
@@ -571,7 +656,7 @@ export function KnowledgeAdminView({
                         </div>
                       </td>
                       <td className="px-4 py-3 align-top font-mono tabular-nums text-slate-600 whitespace-nowrap">
-                        <div>v{faq.versionCurrent}</div>
+                        <div>v{faq.versionLabel || faq.versionCurrent}</div>
                         <div>
                           {formatDate(faq.validFrom)} → {formatDate(faq.validTo)}
                         </div>
@@ -617,11 +702,55 @@ export function KnowledgeAdminView({
                       </td>
                     </tr>
                   );
-                })
-              )}
+                });
+              })()}
             </tbody>
           </table>
         </div>
+        {(() => {
+          const normQ = adminQuery.trim().toLowerCase();
+          const filteredCount = faqs.filter((f) => {
+            if (adminCategory !== 'ALL' && f.category !== adminCategory) return false;
+            if (adminConfirm !== 'ALL' && f.confirmStatus !== adminConfirm) return false;
+            if (
+              normQ &&
+              !`${f.faqId} ${f.question} ${f.subCategory} ${f.ownerUnit} ${f.errorCodes.join(' ')}`
+                .toLowerCase()
+                .includes(normQ)
+            ) {
+              return false;
+            }
+            return true;
+          }).length;
+          const totalPages = Math.max(1, Math.ceil(filteredCount / 25));
+          if (filteredCount <= 25) return null;
+          const safePage = Math.min(adminPage, totalPages);
+          return (
+            <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-600">
+              <span className="tabular-nums">
+                Hiển thị trang {safePage}/{totalPages} ({filteredCount} kết quả)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setAdminPage((p) => Math.max(1, p - 1))}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  Trang trước
+                </button>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setAdminPage((p) => Math.min(totalPages, p + 1))}
+                  className="rounded border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-40"
+                >
+                  Trang sau
+                </button>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Version Diff / History Modal */}

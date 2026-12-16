@@ -18,13 +18,16 @@ interface HomeData {
   recentFaqs: FaqRecord[];
   activeIncidents: (IncidentRecord & { affectedUnitCount: number })[];
   popularSearches: string[];
+  totalFaqCount?: number;
+  faqCategories?: { name: string; count: number; confirmedCount: number }[];
 }
 
 interface HomeAndSearchProps {
   mode: 'home' | 'search';
   initialQuery: string;
   initialProduct: string;
-  onNavigateSearch: (q: string, product: string) => void;
+  initialCategory?: string;
+  onNavigateSearch: (q: string, product: string, category?: string) => void;
   onOpenFaq: (faqId: string) => void;
   onGoGuided: (prefillQuery?: string, product?: ProductCode) => void;
   onGoIncidents: () => void;
@@ -36,12 +39,14 @@ const PRODUCT_FILTERS: { id: string; label: string }[] = [
   { id: 'UPL', label: 'Vay tín chấp (UPL)' },
   { id: 'OD', label: 'Thấu chi (OD)' },
   { id: 'JarvisX/IT', label: 'JarvisX / IT' },
+  { id: 'Chung ĐVKD', label: 'Chung ĐVKD' },
 ];
 
 export function HomeAndSearch({
   mode,
   initialQuery,
   initialProduct,
+  initialCategory = 'ALL',
   onNavigateSearch,
   onOpenFaq,
   onGoGuided,
@@ -49,6 +54,7 @@ export function HomeAndSearch({
 }: HomeAndSearchProps) {
   const [query, setQuery] = useState(initialQuery);
   const [product, setProduct] = useState(initialProduct || 'ALL');
+  const [category, setCategory] = useState(initialCategory || 'ALL');
   const [confirmFilter, setConfirmFilter] = useState('ALL');
   const [onlyEffective, setOnlyEffective] = useState(false);
 
@@ -56,15 +62,18 @@ export function HomeAndSearch({
   const [loadingHome, setLoadingHome] = useState(false);
 
   const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [categories, setCategories] = useState<{ name: string; count: number }[]>([]);
   const [isLowConfidence, setIsLowConfidence] = useState(false);
   const [loadingSearch, setLoadingSearch] = useState(false);
   const [searchError, setSearchError] = useState('');
   const [expandedAll, setExpandedAll] = useState(false);
+  const [pageLimit, setPageLimit] = useState(20);
 
   useEffect(() => {
     setQuery(initialQuery);
     setProduct(initialProduct || 'ALL');
-  }, [initialQuery, initialProduct]);
+    setCategory(initialCategory || 'ALL');
+  }, [initialQuery, initialProduct, initialCategory]);
 
   useEffect(() => {
     if (mode === 'home') {
@@ -80,28 +89,35 @@ export function HomeAndSearch({
     if (mode !== 'search') return;
     setLoadingSearch(true);
     setSearchError('');
-    setExpandedAll(false);
+    setExpandedAll(!initialQuery.trim());
+    setPageLimit(20);
     const params = new URLSearchParams({
       q: initialQuery,
       product: initialProduct || 'ALL',
+      category: initialCategory || 'ALL',
       confirmStatus: confirmFilter,
       onlyEffective: onlyEffective ? '1' : '0',
       log: initialQuery.trim() ? '1' : '0',
     });
-    apiFetch<{ results: SearchResultItem[]; isLowConfidence: boolean }>(`/api/faqs/search?${params.toString()}`)
+    apiFetch<{
+      results: SearchResultItem[];
+      categories?: { name: string; count: number }[];
+      isLowConfidence: boolean;
+    }>(`/api/faqs/search?${params.toString()}`)
       .then((res) => {
         setResults(res.results);
+        if (res.categories) setCategories(res.categories);
         setIsLowConfidence(res.isLowConfidence);
       })
       .catch((err) => {
         setSearchError(err instanceof Error ? err.message : 'Không thể tìm kiếm tri thức.');
       })
       .finally(() => setLoadingSearch(false));
-  }, [mode, initialQuery, initialProduct, confirmFilter, onlyEffective]);
+  }, [mode, initialQuery, initialProduct, initialCategory, confirmFilter, onlyEffective]);
 
   function handleSearchSubmit(e: React.FormEvent) {
     e.preventDefault();
-    onNavigateSearch(query.trim(), product);
+    onNavigateSearch(query.trim(), product, category);
   }
 
   if (mode === 'home') {
@@ -149,7 +165,7 @@ export function HomeAndSearch({
                 type="button"
                 onClick={() => {
                   setProduct(f.id);
-                  onNavigateSearch(query.trim(), f.id);
+                  onNavigateSearch(query.trim(), f.id, 'ALL');
                 }}
                 className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   product === f.id
@@ -239,6 +255,50 @@ export function HomeAndSearch({
           </section>
         )}
 
+        {/* Knowledge Groups Grid (NHOM_FAQ) */}
+        {homeData?.faqCategories && homeData.faqCategories.length > 0 && (
+          <section>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <div>
+                <h2 className="font-display text-lg font-semibold text-slate-900">
+                  Kho câu hỏi tình huống theo nhóm nghiệp vụ
+                </h2>
+                <p className="text-xs text-slate-500 tabular-nums">
+                  {homeData.totalFaqCount || 0} tình huống & hướng dẫn JarvisX trên {homeData.faqCategories.length} nhóm chuyên môn
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigateSearch('', 'ALL', 'ALL')}
+                className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 hover:underline whitespace-nowrap shrink-0"
+              >
+                Mở toàn bộ kho FAQ
+                <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {homeData.faqCategories.map((cat) => (
+                <button
+                  key={cat.name}
+                  type="button"
+                  onClick={() => onNavigateSearch('', 'ALL', cat.name)}
+                  className="group flex items-center justify-between rounded-xl border border-slate-200 bg-white px-4 py-3.5 text-left transition-colors hover:border-emerald-600/60"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate font-display text-sm font-semibold text-slate-900 group-hover:text-emerald-800">
+                      {cat.name}
+                    </p>
+                    <p className="mt-0.5 text-xs text-slate-500 tabular-nums">
+                      {cat.count} câu hỏi · {cat.confirmedCount} đã xác nhận
+                    </p>
+                  </div>
+                  <ArrowRight className="h-4 w-4 shrink-0 text-slate-400 group-hover:text-emerald-700" />
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {/* Recently Updated Verified Knowledge */}
         <section>
           <div className="mb-4 flex items-center justify-between">
@@ -252,7 +312,7 @@ export function HomeAndSearch({
             </div>
             <button
               type="button"
-              onClick={() => onNavigateSearch('', 'ALL')}
+              onClick={() => onNavigateSearch('', 'ALL', 'ALL')}
               className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-800 hover:underline whitespace-nowrap shrink-0"
             >
               Xem toàn bộ kho tri thức
@@ -303,7 +363,9 @@ export function HomeAndSearch({
   }
 
   // Screen 2: Search Results
-  const visibleResults = expandedAll ? results : results.slice(0, 3);
+  const hasActiveQuery = initialQuery.trim().length > 0;
+  const visibleResults =
+    hasActiveQuery && !expandedAll ? results.slice(0, 3) : results.slice(0, pageLimit);
 
   return (
     <div className="space-y-6">
@@ -316,7 +378,7 @@ export function HomeAndSearch({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Nhập vấn đề, mã lỗi hoặc bước nghiệp vụ bạn đang gặp…"
+              placeholder="Nhập vấn đề, mã lỗi (VD: BIO_CARD_134, DA12_005) hoặc bước nghiệp vụ…"
               className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-4 text-sm text-slate-900 focus:border-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-700/20"
             />
           </div>
@@ -335,10 +397,27 @@ export function HomeAndSearch({
             Bộ lọc:
           </span>
           <select
+            value={category}
+            onChange={(e) => {
+              setCategory(e.target.value);
+              onNavigateSearch(query.trim(), product, e.target.value);
+            }}
+            aria-label="Lọc theo nhóm FAQ"
+            className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
+          >
+            <option value="ALL">Tất cả nhóm nghiệp vụ (NHOM_FAQ)</option>
+            {categories.map((c) => (
+              <option key={c.name} value={c.name}>
+                {c.name} ({c.count})
+              </option>
+            ))}
+          </select>
+
+          <select
             value={product}
             onChange={(e) => {
               setProduct(e.target.value);
-              onNavigateSearch(query.trim(), e.target.value);
+              onNavigateSearch(query.trim(), e.target.value, category);
             }}
             aria-label="Lọc theo sản phẩm"
             className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
@@ -361,6 +440,7 @@ export function HomeAndSearch({
             <option value="Partially Confirmed">Xác nhận một phần</option>
             <option value="Pending">Đang chờ xác nhận</option>
             <option value="Conflicting">Có xung đột</option>
+            <option value="No Answer">Chưa có câu trả lời</option>
             <option value="Expired">Đã hết hiệu lực</option>
           </select>
 
@@ -410,7 +490,8 @@ export function HomeAndSearch({
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
             <span className="tabular-nums">
               Tìm thấy <strong className="text-slate-900">{results.length}</strong> hướng dẫn liên quan
-              {!expandedAll && results.length > 3 && ' (hiển thị 3 gợi ý phù hợp nhất)'}
+              {hasActiveQuery && !expandedAll && results.length > 3 && ' (hiển thị 3 gợi ý phù hợp nhất)'}
+              {(!hasActiveQuery || expandedAll) && results.length > visibleResults.length && ` (đang hiện ${visibleResults.length}/${results.length})`}
             </span>
             {isLowConfidence && (
               <span className="inline-flex items-center gap-1.5 text-amber-800">
@@ -431,13 +512,19 @@ export function HomeAndSearch({
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                       <span className="font-mono font-medium text-slate-700">{faq.faqId}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{faq.product}</span>
+                      <span className="font-medium text-slate-700">{faq.category}</span>
                       <span aria-hidden="true">·</span>
                       <span>{faq.processStep}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">v{faq.versionCurrent}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">Hiệu lực: {formatDate(faq.validFrom)} – {formatDate(faq.validTo)}</span>
+                      <span className="tabular-nums">v{faq.versionLabel || faq.versionCurrent}</span>
+                      {(faq.validFrom || faq.validTo) && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">
+                            Hiệu lực: {formatDate(faq.validFrom)} – {formatDate(faq.validTo)}
+                          </span>
+                        </>
+                      )}
                     </div>
                     <h3 className="mt-1.5 font-display text-base font-semibold text-slate-900">
                       <button
@@ -457,7 +544,7 @@ export function HomeAndSearch({
                 <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
                     <FileCheck2 className="h-3.5 w-3.5 text-teal-700 shrink-0" />
-                    <span>Lý do khớp: {matchedReasons.join(' · ')}</span>
+                    <span>{matchedReasons.join(' · ')}</span>
                   </div>
                   <button
                     type="button"
@@ -472,23 +559,40 @@ export function HomeAndSearch({
             ))}
           </div>
 
-          {results.length > 3 && (
-            <div className="flex items-center justify-between pt-2">
-              <button
-                type="button"
-                onClick={() => setExpandedAll((v) => !v)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
-              >
-                {expandedAll ? (
-                  <>
-                    <ChevronUp className="h-4 w-4" /> Thu gọn còn 3 kết quả hàng đầu
-                  </>
-                ) : (
-                  <>
+          {results.length > visibleResults.length || (hasActiveQuery && expandedAll && results.length > 3) ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {hasActiveQuery && !expandedAll && results.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setExpandedAll(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
                     <ChevronDown className="h-4 w-4" /> Xem thêm {results.length - 3} kết quả khác
-                  </>
+                  </button>
                 )}
-              </button>
+                {(!hasActiveQuery || expandedAll) && results.length > visibleResults.length && (
+                  <button
+                    type="button"
+                    onClick={() => setPageLimit((n) => n + 20)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    <ChevronDown className="h-4 w-4" /> Hiển thị thêm ({results.length - visibleResults.length} còn lại)
+                  </button>
+                )}
+                {hasActiveQuery && expandedAll && results.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setExpandedAll(false);
+                      setPageLimit(20);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    <ChevronUp className="h-4 w-4" /> Thu gọn còn 3 kết quả hàng đầu
+                  </button>
+                )}
+              </div>
 
               <button
                 type="button"
@@ -499,7 +603,7 @@ export function HomeAndSearch({
                 <ArrowRight className="h-3.5 w-3.5" />
               </button>
             </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>
