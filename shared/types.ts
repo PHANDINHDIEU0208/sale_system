@@ -333,3 +333,37 @@ export interface RoutingEvaluationResult {
   clarifyingOptions?: { label: string; owner: RoutingOwner; reason: string }[];
   missingInputs?: string[];
 }
+
+export interface ContactChannelItem {
+  id: string;
+  unitName: string;
+  emails?: string[];
+  phones?: string[];
+  portalUrl?: string;
+  scopeOrNote?: string;
+  slaLinks?: { label: string; url: string }[];
+}
+
+export interface ContactGroup {
+  groupId: string;
+  orderNumber: number;
+  title: string;
+  shortTitle: string;
+  subtitle: string;
+  sourceRef: string;
+  filterKey: 'bdm' | 'product' | 'cancel' | 'cpc' | 'itsm' | 'card-center';
+  relatedOwnerIds: string[];
+  relatedProduct?: ProductCode;
+  relatedFaqCategories: string[];
+  suggestedSearchQuery: string;
+  importantNotices: string[];
+  items: ContactChannelItem[];
+  extraFlows?: { flow: string; handler: string }[];
+}
+
+export interface EnrichedContactGroup extends ContactGroup {
+  matchedFaqCount: number;
+  sampleFaqs: Pick<FaqRecord, 'faqId' | 'question' | 'product' | 'category' | 'confirmStatus'>[];
+  routingOwners: RoutingOwner[];
+}
+

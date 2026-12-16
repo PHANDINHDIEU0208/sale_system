@@ -8,6 +8,7 @@ import {
   HelpCircle,
   History,
   Paperclip,
+  PhoneCall,
   ShieldAlert,
   ThumbsDown,
   ThumbsUp,
@@ -26,12 +27,65 @@ interface FaqDetailPayload {
   feedbackSummary: { helpfulCount: number; unresolvedCount: number; total: number };
 }
 
+function renderSourceSegments(sourceText: string) {
+  const entries = sourceText
+    .split(/\s*;\s*/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const linkify = (text: string) => {
+    const parts = text.split(/(https?:\/\/[^\s|;]+)/g);
+    return parts.map((part, idx) => {
+      if (/^https?:\/\//.test(part)) {
+        return (
+          <a
+            key={`${part}-${idx}`}
+            href={part}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="break-all font-mono text-[11px] font-medium text-emerald-800 underline decoration-emerald-300 underline-offset-2 hover:text-emerald-950"
+          >
+            {part}
+          </a>
+        );
+      }
+      return (
+        <span key={idx} className="break-words [overflow-wrap:anywhere]">
+          {part}
+        </span>
+      );
+    });
+  };
+
+  if (entries.length <= 1) {
+    return (
+      <p className="min-w-0 break-words [overflow-wrap:anywhere] text-[11.5px] leading-relaxed font-medium text-slate-800 sm:text-xs">
+        {linkify(sourceText)}
+      </p>
+    );
+  }
+
+  return (
+    <ul className="space-y-1.5">
+      {entries.map((entry, idx) => (
+        <li
+          key={idx}
+          className="min-w-0 break-words [overflow-wrap:anywhere] border-b border-slate-200/70 pb-1.5 text-[11.5px] leading-relaxed font-medium text-slate-800 last:border-0 last:pb-0 sm:text-xs"
+        >
+          {linkify(entry)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 interface FaqDetailViewProps {
   faqId: string;
   currentUser: UserAccount | null;
   onBack: () => void;
   onOpenFaq: (faqId: string) => void;
   onStillNeedHelp: (faq: FaqRecord) => void;
+  onGoContacts?: () => void;
   onRequireLogin: () => void;
 }
 
@@ -41,6 +95,7 @@ export function FaqDetailView({
   onBack,
   onOpenFaq,
   onStillNeedHelp,
+  onGoContacts,
   onRequireLogin,
 }: FaqDetailViewProps) {
   const [data, setData] = useState<FaqDetailPayload | null>(null);
@@ -173,25 +228,25 @@ export function FaqDetailView({
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Main Answer Content */}
-        <div className="space-y-6 lg:col-span-2">
-          <article className="rounded-xl border border-slate-200 bg-white p-6">
+        <div className="min-w-0 space-y-6 lg:col-span-2">
+          <article className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-6">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+              <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-slate-500">
                 <span className="font-mono font-semibold text-slate-800">{faq.faqId}</span>
                 <span aria-hidden="true">·</span>
                 <span>{faq.product}</span>
                 <span aria-hidden="true">·</span>
                 <span>{faq.category}</span>
                 <span aria-hidden="true">·</span>
-                <span>{faq.processStep}</span>
+                <span className="break-words">{faq.processStep}</span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <FaqConfirmBadge status={faq.confirmStatus} isEffectiveNow={isEffectiveNow} />
                 <PublishStatusBadge status={faq.publishStatus} />
               </div>
             </div>
 
-            <h1 className="mt-4 font-display text-xl font-bold text-slate-900 text-balance md:text-2xl">
+            <h1 className="mt-4 break-words [overflow-wrap:anywhere] font-display text-lg font-bold text-slate-900 text-balance sm:text-xl md:text-2xl">
               {faq.question}
             </h1>
 
@@ -199,14 +254,14 @@ export function FaqDetailView({
               <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-600">
                 <span className="font-medium">Mã lỗi liên quan:</span>
                 {faq.errorCodes.map((code) => (
-                  <span key={code} className="font-mono font-medium text-slate-900">
+                  <span key={code} className="break-all font-mono font-medium text-slate-900">
                     {code}
                   </span>
                 ))}
               </div>
             )}
 
-            <div className="mt-6 whitespace-pre-line border-t border-slate-100 pt-5 text-sm leading-relaxed text-slate-800">
+            <div className="mt-6 min-w-0 whitespace-pre-line break-words [overflow-wrap:anywhere] border-t border-slate-100 pt-5 text-sm leading-relaxed text-slate-800">
               {faq.answer}
             </div>
 
@@ -215,9 +270,9 @@ export function FaqDetailView({
                 <h2 className="text-xs font-semibold text-slate-700">Tài liệu tham chiếu đính kèm</h2>
                 <ul className="mt-2 space-y-1.5">
                   {faq.attachmentTitles.map((att) => (
-                    <li key={att} className="inline-flex items-center gap-2 text-xs text-emerald-800">
-                      <Paperclip className="h-3.5 w-3.5" />
-                      <span>{att}</span>
+                    <li key={att} className="flex min-w-0 items-start gap-2 text-xs text-emerald-800">
+                      <Paperclip className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere]">{att}</span>
                     </li>
                   ))}
                 </ul>
@@ -308,80 +363,107 @@ export function FaqDetailView({
         </div>
 
         {/* Trust Metadata Sidebar */}
-        <aside className="space-y-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-5">
+        <aside className="min-w-0 space-y-4">
+          <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
             <h2 className="inline-flex items-center gap-2 font-display text-sm font-semibold text-slate-900">
-              <FileText className="h-4 w-4 text-emerald-700" />
-              Thông tin xác thực & Nguồn
+              <FileText className="h-4 w-4 shrink-0 text-emerald-700" />
+              <span>Thông tin xác thực & Nguồn</span>
             </h2>
-            <dl className="mt-4 space-y-3 text-xs">
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Đơn vị sở hữu</dt>
-                <dd className="text-right font-medium text-slate-900">{faq.ownerUnit}</dd>
+            <dl className="mt-4 space-y-2.5 text-[11.5px] sm:text-xs">
+              <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                <dt className="shrink-0 text-slate-500">Đơn vị sở hữu</dt>
+                <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-medium text-slate-900 sm:text-right">
+                  {faq.ownerUnit}
+                </dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Người/Vai trò duyệt</dt>
-                <dd className="text-right font-medium text-slate-900">{faq.approver || 'Đang chờ'}</dd>
+              <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                <dt className="shrink-0 text-slate-500">Người/Vai trò duyệt</dt>
+                <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-medium text-slate-900 sm:text-right">
+                  {faq.approver || 'Đang chờ'}
+                </dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Ngày xác nhận</dt>
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <dt className="shrink-0 text-slate-500">Ngày xác nhận</dt>
                 <dd className="text-right font-mono tabular-nums text-slate-900">{formatDate(faq.approvedDate)}</dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Nguồn văn bản</dt>
-                <dd className="text-right font-medium text-slate-900">{faq.source}</dd>
+
+              {/* Nguồn văn bản: stacked wrap-safe box so long citations/URLs never overflow on web or mobile */}
+              <div className="flex flex-col gap-1.5 border-b border-slate-100 pb-2.5">
+                <dt className="text-[11px] font-medium text-slate-500">Nguồn văn bản</dt>
+                <dd className="min-w-0 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-2">
+                  {renderSourceSegments(faq.source)}
+                </dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Phiên bản</dt>
+
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <dt className="shrink-0 text-slate-500">Phiên bản</dt>
                 <dd className="text-right font-mono tabular-nums text-slate-900">
                   v{faq.versionLabel || faq.versionCurrent}
                 </dd>
               </div>
               {faq.operationalStatus && (
-                <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                  <dt className="text-slate-500">Trạng thái vận hành</dt>
-                  <dd className="text-right font-medium text-slate-900">{faq.operationalStatus}</dd>
+                <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <dt className="shrink-0 text-slate-500">Trạng thái vận hành</dt>
+                  <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-medium text-slate-900 sm:text-right">
+                    {faq.operationalStatus}
+                  </dd>
                 </div>
               )}
               {faq.applicableScope && (
-                <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                  <dt className="text-slate-500">Phạm vi áp dụng</dt>
-                  <dd className="text-right font-medium text-slate-900">{faq.applicableScope}</dd>
+                <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <dt className="shrink-0 text-slate-500">Phạm vi áp dụng</dt>
+                  <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-medium text-slate-900 sm:text-right">
+                    {faq.applicableScope}
+                  </dd>
                 </div>
               )}
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Hiệu lực từ – đến</dt>
-                <dd className="text-right font-mono tabular-nums text-slate-900">
+              <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                <dt className="shrink-0 text-slate-500">Hiệu lực từ – đến</dt>
+                <dd className="font-mono tabular-nums text-slate-900 sm:text-right">
                   {formatDate(faq.validFrom)} – {formatDate(faq.validTo)}
                 </dd>
               </div>
-              <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                <dt className="text-slate-500">Rà soát gần nhất</dt>
+              <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                <dt className="shrink-0 text-slate-500">Rà soát gần nhất</dt>
                 <dd className="text-right font-mono tabular-nums text-slate-900">{formatDate(faq.lastReviewedAt)}</dd>
               </div>
               {faq.contactChannel && (
-                <div className="flex justify-between gap-2 border-b border-slate-100 pb-2">
-                  <dt className="text-slate-500">Đầu mối phụ trách</dt>
-                  <dd className="text-right font-medium text-slate-900">{faq.contactChannel}</dd>
+                <div className="flex flex-col gap-0.5 border-b border-slate-100 pb-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                  <dt className="shrink-0 text-slate-500">Đầu mối phụ trách</dt>
+                  <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-medium text-slate-900 sm:text-right">
+                    {faq.contactChannel}
+                  </dd>
                 </div>
               )}
-              <div className="flex justify-between gap-2">
-                <dt className="text-slate-500">Đầu mối chuyển tiếp</dt>
-                <dd className="text-right font-medium text-emerald-800">
+              <div className="flex flex-col gap-0.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+                <dt className="shrink-0 text-slate-500">Đầu mối chuyển tiếp</dt>
+                <dd className="min-w-0 break-words [overflow-wrap:anywhere] font-medium text-emerald-800 sm:text-right">
                   {defaultOwner ? `${defaultOwner.ownerId} · ${defaultOwner.ownerName}` : faq.defaultOwnerId}
                 </dd>
               </div>
             </dl>
             {faq.notes && (
-              <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs text-slate-700">
+              <div className="mt-4 break-words [overflow-wrap:anywhere] rounded-lg border border-slate-200 bg-slate-50 p-3 text-[11.5px] leading-relaxed text-slate-700 sm:text-xs">
                 <span className="font-semibold text-slate-900">Ghi chú quản trị: </span>
                 {faq.notes}
+              </div>
+            )}
+            {onGoContacts && (
+              <div className="mt-4 border-t border-slate-100 pt-3">
+                <button
+                  type="button"
+                  onClick={onGoContacts}
+                  className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                >
+                  <PhoneCall className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
+                  <span>Xem danh bạ đầu mối & email liên hệ</span>
+                </button>
               </div>
             )}
           </div>
 
           {relatedFaqs.length > 0 && (
-            <div className="rounded-xl border border-slate-200 bg-white p-5">
+            <div className="min-w-0 overflow-hidden rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
               <h2 className="font-display text-sm font-semibold text-slate-900">Hướng dẫn liên quan</h2>
               <ul className="mt-3 space-y-2.5">
                 {relatedFaqs.map((rel) => (
@@ -389,7 +471,7 @@ export function FaqDetailView({
                     <button
                       type="button"
                       onClick={() => onOpenFaq(rel.faqId)}
-                      className="text-left text-xs font-medium text-slate-800 hover:text-emerald-800 hover:underline"
+                      className="break-words [overflow-wrap:anywhere] text-left text-xs font-medium text-slate-800 hover:text-emerald-800 hover:underline"
                     >
                       <span className="font-mono text-slate-500">{rel.faqId}</span> · {rel.question}
                     </button>

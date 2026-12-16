@@ -7,10 +7,12 @@ import {
   signSessionToken,
   type AuthedRequest,
 } from './auth.ts';
+import { CONTACT_GROUPS } from './contacts.ts';
 import { detectSensitiveDataWarnings, redactSensitiveText, sanitizeAttachmentName } from './privacy.ts';
 import { isFaqEffectiveNow, normalizeVietnamese, repo } from './repository.ts';
 import { hashPassword, scopeForRole, verifyPassword } from './seed.ts';
 import type {
+  EnrichedContactGroup,
   FaqApprovalStep,
   FaqContentType,
   FaqRecord,
@@ -334,6 +336,46 @@ export function createApiRouter(): express.Router {
       routingOwners: store.routingOwners,
       totalFaqCount: store.faqs.length,
       faqCategories,
+    });
+  });
+
+  // Contact Directory connected to Knowledge System & Routing Owners
+  router.get('/contacts', (_req, res) => {
+    const store = repo.getSnapshot();
+    const publishedFaqs = store.faqs.filter((f) => f.publishStatus !== 'Draft' && f.publishStatus !== 'Retired');
+
+    const groups: EnrichedContactGroup[] = CONTACT_GROUPS.map((group) => {
+      const catSet = new Set(group.relatedFaqCategories);
+      const matchedFaqs = publishedFaqs.filter(
+        (f) => catSet.has(f.category) || group.relatedOwnerIds.includes(f.defaultOwnerId),
+      );
+      const prioritizedFaqs = [...matchedFaqs].sort((a, b) => {
+        const aScore = a.confirmStatus === 'Confirmed' && isFaqEffectiveNow(a) ? 0 : 1;
+        const bScore = b.confirmStatus === 'Confirmed' && isFaqEffectiveNow(b) ? 0 : 1;
+        if (aScore !== bScore) return aScore - bScore;
+        return a.faqId.localeCompare(b.faqId);
+      });
+
+      const routingOwners = store.routingOwners.filter((o) => group.relatedOwnerIds.includes(o.ownerId));
+
+      return {
+        ...group,
+        matchedFaqCount: matchedFaqs.length,
+        sampleFaqs: prioritizedFaqs.slice(0, 3).map((f) => ({
+          faqId: f.faqId,
+          question: f.question,
+          product: f.product,
+          category: f.category,
+          confirmStatus: f.confirmStatus,
+        })),
+        routingOwners,
+      };
+    });
+
+    res.json({
+      groups,
+      totalFaqCount: publishedFaqs.length,
+      routingOwners: store.routingOwners,
     });
   });
 

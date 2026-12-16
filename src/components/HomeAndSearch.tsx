@@ -7,8 +7,10 @@ import {
   ChevronUp,
   Compass,
   FileCheck2,
+  PhoneCall,
   Search,
   SlidersHorizontal,
+  Workflow,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { FaqConfirmBadge, IncidentStatusBadge, formatDate, formatDateTime } from './StatusBadge';
@@ -31,6 +33,8 @@ interface HomeAndSearchProps {
   onOpenFaq: (faqId: string) => void;
   onGoGuided: (prefillQuery?: string, product?: ProductCode) => void;
   onGoIncidents: () => void;
+  onGoContacts?: () => void;
+  onGoJarvisGuide?: () => void;
 }
 
 const PRODUCT_FILTERS: { id: string; label: string }[] = [
@@ -51,6 +55,8 @@ export function HomeAndSearch({
   onOpenFaq,
   onGoGuided,
   onGoIncidents,
+  onGoContacts,
+  onGoJarvisGuide,
 }: HomeAndSearchProps) {
   const [query, setQuery] = useState(initialQuery);
   const [product, setProduct] = useState(initialProduct || 'ALL');
@@ -203,6 +209,52 @@ export function HomeAndSearch({
             </button>
           </div>
         </section>
+
+        {/* Quick Resources Strip: JarvisX Flowchart/New Sales Guide & Contact Directory */}
+        {(onGoJarvisGuide || onGoContacts) && (
+          <section className="grid grid-cols-1 gap-4 md:grid-cols-2">
+            {onGoJarvisGuide && (
+              <button
+                type="button"
+                onClick={onGoJarvisGuide}
+                className="group flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-emerald-600/60"
+              >
+                <div className="flex items-start gap-3.5">
+                  <Workflow className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-slate-900 group-hover:text-emerald-800">
+                      Lưu đồ quy trình JarvisX & Hướng dẫn Sale mới
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Lộ trình 4 giai đoạn – 15 bước, lưu đồ tương tác 21 nút và Sổ tay Sales Manual 19 mục (Desktop & Mobile).
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 group-hover:text-emerald-700" />
+              </button>
+            )}
+            {onGoContacts && (
+              <button
+                type="button"
+                onClick={onGoContacts}
+                className="group flex items-start justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 text-left transition-colors hover:border-emerald-600/60"
+              >
+                <div className="flex items-start gap-3.5">
+                  <PhoneCall className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-slate-900 group-hover:text-emerald-800">
+                      Thông tin liên hệ đầu mối (BDM · CPC UW · DBS · ITSM · Thẻ)
+                    </h2>
+                    <p className="mt-1 text-xs leading-relaxed text-slate-600">
+                      Danh bạ email, tổng đài, cổng ITSM/EzPolicy và link SLA eOffice kết nối trực tiếp với Kho FAQ.
+                    </p>
+                  </div>
+                </div>
+                <ArrowRight className="mt-1 h-4 w-4 shrink-0 text-slate-400 group-hover:text-emerald-700" />
+              </button>
+            )}
+          </section>
+        )}
 
         {/* Active Confirmed Incidents Strip */}
         {homeData && homeData.activeIncidents.length > 0 && (
@@ -526,7 +578,7 @@ export function HomeAndSearch({
                         </>
                       )}
                     </div>
-                    <h3 className="mt-1.5 font-display text-base font-semibold text-slate-900">
+                    <h3 className="mt-1.5 break-words [overflow-wrap:anywhere] font-display text-base font-semibold text-slate-900">
                       <button
                         type="button"
                         onClick={() => onOpenFaq(faq.faqId)}
@@ -539,7 +591,7 @@ export function HomeAndSearch({
                   <FaqConfirmBadge status={faq.confirmStatus} isEffectiveNow={isEffectiveNow} />
                 </div>
 
-                <p className="mt-2 text-sm leading-relaxed text-slate-600 line-clamp-2">{faq.answer}</p>
+                <p className="mt-2 break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-slate-600 line-clamp-2">{faq.answer}</p>
 
                 <div className="mt-4 flex flex-col gap-3 border-t border-slate-100 pt-3 sm:flex-row sm:items-center sm:justify-between">
                   <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">

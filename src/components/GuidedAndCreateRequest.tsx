@@ -7,6 +7,7 @@ import {
   HelpCircle,
   Lock,
   Paperclip,
+  PhoneCall,
   Send,
   ShieldAlert,
 } from 'lucide-react';
@@ -56,9 +57,11 @@ const ISSUE_TYPES: IssueType[] = [
 
 export function GuidedSupportView({
   prefill,
+  onGoContacts,
   onProceedCreateRequest,
 }: {
   prefill?: RequestPrefill;
+  onGoContacts?: () => void;
   onProceedCreateRequest: (nextPrefill: RequestPrefill) => void;
 }) {
   const [product, setProduct] = useState<ProductCode>(prefill?.product || 'CC');
@@ -274,7 +277,19 @@ export function GuidedSupportView({
                 </div>
               )}
 
-              <div className="flex justify-end border-t border-slate-100 pt-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
+                {onGoContacts ? (
+                  <button
+                    type="button"
+                    onClick={onGoContacts}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-800 hover:bg-slate-50"
+                  >
+                    <PhoneCall className="h-3.5 w-3.5 text-emerald-700" />
+                    Tra cứu email / tổng đài đầu mối
+                  </button>
+                ) : (
+                  <span />
+                )}
                 <button
                   type="button"
                   onClick={() =>

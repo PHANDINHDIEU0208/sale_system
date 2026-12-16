@@ -1,0 +1,1798 @@
+<!DOCTYPE html>
+<html lang="vi"><head><script data-bard-client-injected="true">
+  document.addEventListener('input', (event) => {
+    if (event.target && (event.target.isContentEditable || event.target.hasAttribute('contenteditable'))) {
+      const clonedDoc = document.cloneNode(true);
+      const injectedScripts = clonedDoc.querySelectorAll('[data-bard-client-injected="true"]');
+      injectedScripts.forEach(el => el.remove());
+      window.parent.postMessage({
+        type: 'inlineEdit',
+        html: '<!DOCTYPE html>\n' + clonedDoc.documentElement.outerHTML
+      }, '*');
+    }
+  });
+</script><script data-bard-client-injected="true">(function(){'use strict';window.addEventListener("message",a=>{a.data&&a.data.type==="SUPPLEMENTAL_DATA_UPDATE"&&window.dispatchEvent(new CustomEvent("supplementaldataupdate",{detail:a.data.data}))});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const SCROLL_KEYS = new Set([
+    'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+    ' ', 'Spacebar', 'PageUp', 'PageDown', 'Home', 'End',
+  ]);
+  const HORIZONTAL_KEYS = new Set(['ArrowLeft', 'ArrowRight']);
+
+  function isTextEntryTarget(target) {
+    if (!target) return false;
+    const tagName = target.tagName;
+    return tagName === 'INPUT' || tagName === 'TEXTAREA' ||
+        tagName === 'SELECT' || target.isContentEditable === true;
+  }
+
+  // An element absorbs the key only if it both overflows on the axis being
+  // scrolled and is configured to scroll on that axis. The cheap dimension
+  // test runs first because getComputedStyle forces a style recalc, and this
+  // runs on every keypress. Each axis is read from its own longhand: the
+  // 'overflow' shorthand serializes as two values when the axes differ, which
+  // is the common 'overflow-x: hidden; overflow-y: auto' pane.
+  function canScroll(node, horizontal) {
+    const overflows = horizontal ? node.scrollWidth > node.clientWidth
+                                 : node.scrollHeight > node.clientHeight;
+    if (!overflows) return false;
+    const style = window.getComputedStyle(node);
+    const overflow = horizontal ? style.overflowX : style.overflowY;
+    return overflow === 'auto' || overflow === 'scroll';
+  }
+
+  // Walks up from the event target so nested scrollers keep their behavior.
+  // <body> is included because pages that pin the root height make it the
+  // scroll container.
+  function hasScrollableAncestor(target, horizontal) {
+    let node = target;
+    while (node && node !== document.documentElement) {
+      if (canScroll(node, horizontal)) return true;
+      node = node.parentElement;
+    }
+    return false;
+  }
+
+  function rootCanScroll(horizontal) {
+    const scroller = document.scrollingElement || document.documentElement;
+    if (!scroller) return false;
+    // Tolerate a pixel of rounding so subpixel layouts do not look scrollable.
+    return horizontal ? scroller.scrollWidth > window.innerWidth + 1
+                      : scroller.scrollHeight > window.innerHeight + 1;
+  }
+
+  window.addEventListener('keydown', function(event) {
+    if (!SCROLL_KEYS.has(event.key)) return;
+    if (event.defaultPrevented) return;
+    // Alt and Meta turn arrows into browser history navigation, and Ctrl is
+    // reserved for shortcuts, so none of them are scroll intent.
+    if (event.altKey || event.metaKey || event.ctrlKey) return;
+
+    const target = event.target;
+    if (isTextEntryTarget(target)) return;
+
+    // Anything that can still absorb the scroll gets to keep it.
+    const horizontal = HORIZONTAL_KEYS.has(event.key);
+    if (rootCanScroll(horizontal)) return;
+    if (hasScrollableAncestor(target, horizontal)) return;
+
+    event.preventDefault();
+  }, {capture: true, passive: false});
+})();</script><script data-bard-client-injected="true">
+let realOriginalGetUserMedia = null;
+if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  realOriginalGetUserMedia = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+}
+
+(function() {
+  if (navigator.mediaDevices && navigator.mediaDevices.__proto__) {
+    try {
+      Object.defineProperty(navigator.mediaDevices.__proto__, 'getUserMedia', {
+        get: function() {
+          return undefined; // Or throw an error
+        },
+        configurable: false
+      });
+    } catch (error) {
+      console.error("Error defining prototype getter:", error);
+    }
+  }
+})();
+
+(function() {
+  const pendingMediaResolvers = {};
+  let nextMediaPromiseId = 0;
+
+  function requestMediaPermissions(constraints) {
+    const mediaPromiseId = nextMediaPromiseId++;
+    const promise = new Promise((resolve, reject) => {
+      pendingMediaResolvers[mediaPromiseId] = (granted) => {
+        delete pendingMediaResolvers[mediaPromiseId];
+        resolve(granted);
+      };
+    });
+
+    window.parent.postMessage({
+      type: 'requestMediaPermission',
+      constraints: constraints,
+      promiseId: mediaPromiseId,
+    }, '*');
+
+    return promise;
+  }
+
+  let originalGetUserMedia = realOriginalGetUserMedia;
+
+  function interceptGetUserMedia() {
+    if (navigator.mediaDevices) {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', {
+        value: function(constraints) {
+          return requestMediaPermissions(constraints).then((granted) => {
+            if (granted) {
+              if (originalGetUserMedia) {
+                return originalGetUserMedia(constraints);
+              } else {
+                throw new Error("Original getUserMedia not available.");
+              }
+            } else {
+              throw new DOMException('Permission denied', 'NotAllowedError');
+            }
+          });
+        },
+        writable: false,
+        configurable: false
+      });
+    }
+  }
+
+  interceptGetUserMedia();
+
+  const observer = new MutationObserver(function(mutationsList, observer) {
+    for (const mutation of mutationsList) {
+      if (mutation.type === 'reconfigured' && mutation.name === 'getUserMedia' && mutation.object === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'attributes' && mutation.attributeName === 'getUserMedia' && mutation.target === navigator.mediaDevices) {
+        interceptGetUserMedia();
+      } else if (mutation.type === 'childList' && mutation.addedNodes) {
+        mutation.addedNodes.forEach(node => {
+          if (node === navigator.mediaDevices) {
+            interceptGetUserMedia();
+          }
+        });
+      }
+    }
+  });
+
+  function interceptSpeechRecognition() {
+    if (!window.SpeechRecognition && !window.webkitSpeechRecognition) {
+      return;
+    }
+
+    const OriginalSpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    const SpeechRecognitionWrapper = function(...args) {
+      const recognizer = new OriginalSpeechRecognition(...args);
+      const originalStart = recognizer.start.bind(recognizer);
+
+      recognizer.start = function() {
+        requestMediaPermissions({ audio: true }).then(granted => {
+          if (granted) {
+            originalStart();
+          } else {
+            const errorEvent = new SpeechRecognitionErrorEvent('error');
+            errorEvent.error = 'not-allowed'; // This is the standard error for permission denial.
+            recognizer.dispatchEvent(errorEvent);
+          }
+        });
+      };
+
+      return recognizer;
+    };
+
+    SpeechRecognitionWrapper.prototype = OriginalSpeechRecognition.prototype;
+    SpeechRecognitionWrapper.prototype.constructor = SpeechRecognitionWrapper;
+
+    if (window.SpeechRecognition) {
+      window.SpeechRecognition = SpeechRecognitionWrapper;
+    }
+    if (window.webkitSpeechRecognition) {
+      window.webkitSpeechRecognition = SpeechRecognitionWrapper;
+    }
+  }
+
+  interceptSpeechRecognition();
+
+  window.addEventListener('message', function(event) {
+    if (event.data) {
+      if (event.data.type === 'resolveMediaPermission') {
+        const { promiseId, granted } = event.data;
+        if (pendingMediaResolvers[promiseId]) {
+          pendingMediaResolvers[promiseId](granted);
+        }
+      }
+    }
+  });
+
+})();</script><script ws-interception-config="{&quot;parentOrigin&quot;:&quot;https://gemini.google.com&quot;,&quot;proxiedDomains&quot;:[]}" data-bard-client-injected="true">(function(){'use strict';var u=typeof Object.defineProperties=="function"?Object.defineProperty:function(b,d,e){if(b==Array.prototype||b==Object.prototype)return b;b[d]=e.value;return b};function v(b){b=["object"==typeof globalThis&&globalThis,b,"object"==typeof window&&window,"object"==typeof self&&self,"object"==typeof global&&global];for(var d=0;d<b.length;++d){var e=b[d];if(e&&e.Math==Math)return e}throw Error("Cannot find global object");}var w=v(this);
+function y(b,d){if(d)a:{var e=w;b=b.split(".");for(var h=0;h<b.length-1;h++){var k=b[h];if(!(k in e))break a;e=e[k]}b=b[b.length-1];h=e[b];d=d(h);d!=h&&d!=null&&u(e,b,{configurable:!0,writable:!0,value:d})}}function z(b){function d(h){return b.next(h)}function e(h){return b.throw(h)}return new Promise(function(h,k){function m(n){n.done?h(n.value):Promise.resolve(n.value).then(d,e).then(m,k)}m(b.next())})}y("globalThis",function(b){return b||w});/*
+
+ Copyright The Closure Library Authors.
+ SPDX-License-Identifier: Apache-2.0
+*/
+function A(b,d){function e(){}e.prototype=d.prototype;b.i=d.prototype;b.prototype=new e;b.prototype.constructor=b;b.h=function(h,k,m){for(var n=Array(arguments.length-2),p=2;p<arguments.length;p++)n[p-2]=arguments[p];return d.prototype[k].apply(h,n)}};function B(b,d,e="*"){function h(a){if(typeof a==="string")return F.encode(a).buffer;if(a instanceof ArrayBuffer)return a.slice(0);if(ArrayBuffer.isView(a))return a.buffer.slice(a.byteOffset,a.byteOffset+a.byteLength);throw Error("Invalid data type");}function k(a){a=h(a);var f={type:"send",data:new Uint8Array(a)},g;(g=r)==null||g.postMessage(f,[a])}function m(){if(!r)throw Error("Data port not captured yet.");r.onmessage=a=>{if(a.data.type==="message"){a=new MessageEvent("message",{data:G.decode(a.data.data)});
+let f;(f=c.onmessage)==null||f.call(c,a);c.dispatchEvent(a)}}}function n(){if(!t)throw Error("Control port not captured yet.");t.onmessage=a=>{switch(a.data.type){case "open":l=1;var f=new Event("open"),g;(g=c.onopen)==null||g.call(c,f);c.dispatchEvent(f);q.forEach(H=>{k(H)});q=[];break;case "close":g=a.data;l=3;g=new CloseEvent("close",{code:g.code,reason:g.reason,wasClean:g.wasClean});(f=c.onclose)==null||f.call(c,g);c.dispatchEvent(g);break;case "error":l=3;f=new Event("error");let x;(x=c.onerror)==
+null||x.call(c,f);c.dispatchEvent(f)}}}function p(a){return z(function*(){var f=new MessageChannel;t=f.port1;var g=new MessageChannel;r=g.port1;n();m();window.parent.postMessage({type:"websocket_open",portOrdering:["control","data"],url:b,protocols:a||[],connectionId:I},e,[f.port2,g.port2])}())}var c=Reflect.construct(EventTarget,[],new.target);c.CONNECTING=0;c.OPEN=1;c.CLOSING=2;c.CLOSED=3;c.url=b;c.binaryType="arraybuffer";c.protocol="";c.extensions="";var l=0,t=null,r=null,q=[],F=new TextEncoder,
+G=new TextDecoder;c.onopen=null;c.onmessage=null;c.onclose=null;c.onerror=null;Object.defineProperty(c,"readyState",{get:()=>l,enumerable:!0,configurable:!0});Object.defineProperty(c,"bufferedAmount",{get:()=>{var a=0;q.forEach(f=>{a+=typeof f==="string"?f.length:f.byteLength});return a},enumerable:!0,configurable:!0});var I=function(){var a;return((a=globalThis.crypto)==null?0:a.randomUUID)?globalThis.crypto.randomUUID():"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,f=>{var g=Math.random()*
+16|0;return(f==="x"?g:g&3|8).toString(16)})}();c.send=a=>{if(l===1)a instanceof Blob?a.arrayBuffer().then(f=>{k(f)}):k(a);else if(l===0)if(typeof a==="string")q.push(a);else if(a instanceof ArrayBuffer||ArrayBuffer.isView(a))q.push(h(a));else throw Error("Sending Blob is not supported before the connection is open.");else console.debug("WebSocket send called in CLOSING or CLOSED state; ignored.")};c.close=(a=1E3,f="")=>{if(l!==2&&l!==3){l=2;a={type:"close",code:a,reason:f,wasClean:a===1E3};var g;
+(g=t)==null||g.postMessage(a)}};Promise.resolve().then(()=>p(d));return c}A(B,EventTarget);var C=document.currentScript,D=C==null?void 0:C.getAttribute("ws-interception-config");if(!D)throw Error("WebSocket Interceptor: Missing ws-interception-config attribute in the script tag.");var E=JSON.parse(D);if(!E.parentOrigin||typeof E.parentOrigin!=="string")throw Error("WebSocket Interceptor: Invalid parentOrigin in ws-interception-config");
+(function(b){var d=Object.getOwnPropertyDescriptor(window,"WebSocket");if(!d||d.writable||d.configurable)d=Object.assign(function(e,h){try{let k=(new URL(e)).hostname;if(b.proxiedDomains.some(m=>k===m||k.endsWith(`.${m}`)))return new B(e,h,b.parentOrigin)}catch(k){throw window.parent.postMessage({type:"websocket_blocked",url:e,reason:"blocked_invalid_url"},b.parentOrigin),new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");}window.parent.postMessage({type:"websocket_blocked",
+url:e,reason:"blocked_domain_not_allowlisted"},b.parentOrigin);throw new DOMException(`WebSocket connection to '${e}' is not allowed in Canvas.`,"SecurityError");},{CONNECTING:0,OPEN:1,CLOSING:2,CLOSED:3}),Object.defineProperty(window,"WebSocket",{value:d,writable:!1,configurable:!1})})({proxiedDomains:E.proxiedDomains||[],parentOrigin:E.parentOrigin});}).call(this);
+</script><script data-bard-client-injected="true">((function(modelInformation) {
+  const originalFetch = window.fetch;
+  // TODO: b/421908508 - Move these out of the script and match all generative AI model calls.
+  let googleLlmBaseApiUrls = [
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':streamGenerateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.textModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageEditModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.imageTransformModelName + ':generateContent',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predict',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.videoModelName + ':predictLongRunning',
+    'https://generativelanguage.googleapis.com/v1beta/models/' + modelInformation.ttsModelName + ':generateContent',
+  ];
+  modelInformation.deprecatedTextModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+    );
+  });
+  modelInformation.deprecatedImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predict',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':predictLongRunning',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedGenerateImageModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+  modelInformation.deprecatedImageTransformModelNames.forEach((modelName) => {
+    googleLlmBaseApiUrls.push(
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':generateContent',
+      'https://generativelanguage.googleapis.com/v1beta/models/' + modelName + ':streamGenerateContent',
+    );
+  });
+
+  const pendingFetchResolvers = {};
+  let nextPromiseId = 0;
+
+  function handleStringInput(input, optionsArgument) {
+    const actualUrl = input;
+    const fetchCallArgs = [actualUrl, optionsArgument];
+    const effectiveOptions = optionsArgument || {};
+    const bodyForApiKeyCheck = effectiveOptions.body;
+    const bodyForPostMessage = effectiveOptions.body;
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  function handleRequestInput(input, optionsArgument) {
+    const actualUrl = input.url;
+    const fetchCallArgs = [input, optionsArgument];
+    const effectiveOptions = { method: input.method, headers: new Headers(input.headers) };
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (optionsArgument) {
+      if (optionsArgument.method) effectiveOptions.method = optionsArgument.method;
+      if (optionsArgument.headers) effectiveOptions.headers = new Headers(optionsArgument.headers);
+      if ('body' in optionsArgument) {
+        bodyForApiKeyCheck = optionsArgument.body;
+        bodyForPostMessage = optionsArgument.body;
+      } else {
+        bodyForApiKeyCheck = undefined;
+        bodyForPostMessage = input.body;
+      }
+    } else {
+      bodyForApiKeyCheck = undefined;
+      bodyForPostMessage = input.body;
+    }
+    return { actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage };
+  }
+
+  window.fetch = function(input, optionsArgument) {
+    let actualUrl;
+    let fetchCallArgs;
+    let effectiveOptions = {};
+    let bodyForApiKeyCheck;
+    let bodyForPostMessage;
+
+    if (typeof input === 'string') {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleStringInput(input, optionsArgument));
+    } else if (input instanceof Request) {
+      ({actualUrl, fetchCallArgs, effectiveOptions, bodyForApiKeyCheck, bodyForPostMessage} = handleRequestInput(input, optionsArgument));
+    } else {
+      return originalFetch.apply(window, [input, optionsArgument]);
+    }
+
+    effectiveOptions.method = effectiveOptions.method || 'GET';
+    if (!effectiveOptions.headers) {
+      effectiveOptions.headers = new Headers();
+    }
+
+
+    if (typeof actualUrl === 'string' && googleLlmBaseApiUrls.some((url) => actualUrl.startsWith(url))) {
+      let apiKeyIsNull = true;
+
+      const regex = new RegExp("models/([^:]+)");
+      const modelNameMatch = actualUrl.match(regex);
+      const modelName = modelNameMatch ? modelNameMatch[1] : 'unspecified';
+
+
+      try {
+        const urlObject = new URL(actualUrl);  // Use URL object for robust parsing
+        const apiKeyParam = urlObject.searchParams.get('key');
+        if (apiKeyParam) {
+          apiKeyIsNull = false;
+        }
+      } catch (e) {
+        // Continue checks even if URL parsing fails
+      }
+
+      if (apiKeyIsNull && effectiveOptions.headers) {
+        const h = new Headers(effectiveOptions.headers);
+        const apiKeyHeaderValue = h.get('X-API-Key') || h.get('x-api-key');
+        if (apiKeyHeaderValue) {
+          apiKeyIsNull = false;
+          return originalFetch.apply(window, fetchCallArgs);
+        }
+      }
+
+      if (apiKeyIsNull && effectiveOptions.method && ['POST', 'PUT', 'PATCH'].includes(effectiveOptions.method.toUpperCase()) && typeof bodyForApiKeyCheck === 'string') {
+        try {
+          const bodyData = JSON.parse(bodyForApiKeyCheck);
+          if (bodyData && bodyData.apiKey) {
+            apiKeyIsNull = false;
+            return originalFetch.apply(window, fetchCallArgs);
+          }
+        } catch (e) {
+          // Ignore JSON parsing errors
+        }
+      }
+
+      if(apiKeyIsNull) {
+        const promiseId = nextPromiseId++;
+        const promise = new Promise((resolve) => {
+          pendingFetchResolvers[promiseId] = (resolvedResponse) => {
+            delete pendingFetchResolvers[promiseId];
+            resolve(resolvedResponse);
+          };
+        });
+
+        let serializedBodyForPostMessage;
+        if (typeof bodyForPostMessage === 'string' || bodyForPostMessage == null) {
+            serializedBodyForPostMessage = bodyForPostMessage;
+        } else if (bodyForPostMessage instanceof ReadableStream) {
+            serializedBodyForPostMessage = null;
+        } else {
+            try {
+                serializedBodyForPostMessage = JSON.stringify(bodyForPostMessage);
+            } catch (e) {
+                serializedBodyForPostMessage = null;
+            }
+        }
+
+        const messageOptions = {
+            method: effectiveOptions.method,
+            headers: Object.fromEntries(new Headers(effectiveOptions.headers).entries()),
+            body: serializedBodyForPostMessage
+        };
+
+        window.parent.postMessage({
+          type: 'requestFetch',
+          url: actualUrl,
+          modelName: modelName,
+          options: messageOptions,
+          promiseId: promiseId,
+        }, '*');
+
+        return promise;
+      }
+      return originalFetch.apply(window, fetchCallArgs);
+    }
+    return originalFetch.apply(window, fetchCallArgs);
+  };
+
+  window.addEventListener('message', function(event) {
+    if (event.data && event.data.type === 'resolveFetch') {
+      const { promiseId, response } = event.data;
+      if (pendingFetchResolvers[promiseId]) {
+        try {
+          const reconstructedResponse = new Response(response.body, {
+            status: response.status,
+            statusText: response.statusText,
+            headers: new Headers(response.headers),
+          });
+          pendingFetchResolvers[promiseId](reconstructedResponse);
+        } catch (error) {
+          pendingFetchResolvers[promiseId](new Response(null, { status: 500, statusText: "Interceptor Response Reconstruction Error" }));
+        }
+      }
+    }
+  });
+
+}))({"textModelName":"gemini-3.5-flash-lite","imageModelName":"imagen-4.0-generate-001","imageEditModelName":"gemini-3.1-flash-image","imageTransformModelName":"gemini-3-pro-image","videoModelName":"veo-2.0-generate-001","ttsModelName":"gemini-2.5-flash-preview-tts","deprecatedTextModelNames":["gemini-2.0-flash","gemini-2.5-flash","gemini-2.5-flash-preview-04-17","gemini-2.5-flash-preview-05-20","gemini-2.5-flash-preview-09-2025","gemini-3-flash-preview","gemini-3.8-flash"],"deprecatedImageModelNames":["imagen-3.0-generate-001","imagen-3.0-generate-002"],"deprecatedGenerateImageModelNames":["gemini-2.5-flash-image-preview","gemini-2.5-flash-image","gemini-3.1-flash-image-preview"],"deprecatedImageTransformModelNames":["gemini-3-pro-image-preview-11-2025"]})</script><script data-bard-client-injected="true">(function() {
+  const OVERLAY_SELECTOR =
+    'dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [role="combobox"]';
+
+  function isVisibleOverlay(element) {
+    if (element.closest('[hidden], [aria-hidden="true"], [inert]')) {
+      return false;
+    }
+    if (window.getComputedStyle(element).visibility === 'hidden') {
+      return false;
+    }
+    for (let cur = element; cur; cur = cur.parentElement) {
+      if (window.getComputedStyle(cur).display === 'none') {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function hasOpenOverlay() {
+    const candidates = document.querySelectorAll(OVERLAY_SELECTOR);
+    for (let i = 0; i < candidates.length; i++) {
+      if (isVisibleOverlay(candidates[i])) {
+        return true;
+      }
+    }
+    try {
+      if (document.querySelector('[popover]:popover-open')) {
+        return true;
+      }
+    } catch (e) {
+      // Ignore engines that do not support :popover-open.
+    }
+    return false;
+  }
+
+  function isNonEmptySearchInput(target) {
+    return (
+      Boolean(target) &&
+      target.tagName === 'INPUT' &&
+      typeof target.type === 'string' &&
+      target.type.toLowerCase() === 'search' &&
+      typeof target.value === 'string' &&
+      target.value.length > 0
+    );
+  }
+
+  function shouldIgnoreEscape(event) {
+    return (
+      event.key !== 'Escape' ||
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.shiftKey ||
+      event.isComposing ||
+      event.repeat ||
+      event.keyCode === 229 ||
+      isNonEmptySearchInput(event.target)
+    );
+  }
+
+  let shouldIgnoreCaptureState = false;
+
+  window.addEventListener(
+    'keydown',
+    function(event) {
+      if (event.key === 'Escape') {
+        shouldIgnoreCaptureState =
+          hasOpenOverlay() || isNonEmptySearchInput(event.target);
+      }
+    },
+    {capture: true},
+  );
+
+  window.addEventListener('keydown', function(event) {
+    if (
+      shouldIgnoreEscape(event) ||
+      event.defaultPrevented ||
+      shouldIgnoreCaptureState
+    ) {
+      return;
+    }
+    const wasBlockedOnCapture = shouldIgnoreCaptureState;
+    queueMicrotask(function() {
+      if (event.defaultPrevented || wasBlockedOnCapture) {
+        return;
+      }
+      if (window.parent && window.parent !== window) {
+        window.parent.postMessage({'type': 'escapeKey'}, '*');
+      }
+    });
+  });
+})();</script><script data-bard-client-injected="true">(function() {
+  function normalizeSlug(str) {
+    try {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^p{L}p{N}s_-]/gu, '')
+        .replace(/s+/g, '-');
+    } catch (e) {
+      return str
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9s_-]/g, '')
+        .replace(/s+/g, '-');
+    }
+  }
+
+  function findTargetElement(hash) {
+    if (!hash || hash === '#') {
+      return null;
+    }
+    const rawId = hash.startsWith('#') ? hash.slice(1) : hash;
+    let decodedId = rawId;
+    try {
+      decodedId = decodeURIComponent(rawId);
+    } catch (e) {
+      // Ignore URI malformed errors.
+    }
+
+    // 1. Direct ID match (raw and decoded).
+    let target = document.getElementById(rawId) || document.getElementById(decodedId);
+    if (target) {
+      return target;
+    }
+
+    // 2. Name attribute match (<a name="...">).
+    try {
+      if (typeof CSS !== 'undefined' && CSS.escape) {
+        target =
+          document.querySelector('[name="' + CSS.escape(rawId) + '"]') ||
+          document.querySelector('[name="' + CSS.escape(decodedId) + '"]');
+      } else {
+        const namedElements = document.getElementsByName(rawId);
+        if (namedElements && namedElements.length > 0) {
+          return namedElements[0];
+        }
+      }
+    } catch (e) {
+      // Ignore querySelector syntax errors.
+    }
+    if (target) {
+      return target;
+    }
+
+    // 3. Match heading text by slug (for Markdown TOCs where headings lack explicit IDs).
+    const targetSlug = normalizeSlug(decodedId);
+    if (targetSlug) {
+      for (const heading of document.querySelectorAll('h1, h2, h3, h4, h5, h6')) {
+        if (normalizeSlug(heading.textContent || '') === targetSlug) {
+          return heading;
+        }
+      }
+    }
+
+    return null;
+  }
+
+  document.addEventListener('click', function(event) {
+    const target = event.target;
+    const anchor = target && typeof target.closest === 'function' ? target.closest('a') : null;
+    if (!anchor) {
+      return;
+    }
+
+    const href = anchor.getAttribute('href');
+    if (
+      !href ||
+      href.trim().toLowerCase().startsWith('javascript:') ||
+      anchor.hasAttribute('download')
+    ) {
+      return;
+    }
+
+    // Check if the link is an in-page hash / anchor link.
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const targetElement = findTargetElement(href);
+      if (targetElement) {
+        targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+      }
+      return;
+    }
+
+    // Check if the URL has the same origin/pathname but with a hash.
+    try {
+      const url = new URL(anchor.href, window.location.href);
+      if (
+        url.hash &&
+        url.origin === window.location.origin &&
+        url.pathname === window.location.pathname
+      ) {
+        event.preventDefault();
+        const targetElement = findTargetElement(url.hash);
+        if (targetElement) {
+          targetElement.scrollIntoView({behavior: 'smooth', block: 'start'});
+        }
+        return;
+      }
+    } catch (e) {
+      // Fall through if URL parsing fails.
+    }
+
+    // For all external or full navigation links, prevent iframe-level navigation
+    // (which breaks in AGSA WebView or sandboxed iframes) and ensure they open
+    // safely in a new tab/window.
+    if (anchor.target !== '_blank') {
+      event.preventDefault();
+      window.open(anchor.href, '_blank', 'noopener,noreferrer');
+    }
+  }, {capture: true});
+})();</script><script data-bard-client-injected="true">(function(){'use strict';function a(){window.parent.postMessage({type:"interaction"},"*")}window.addEventListener("click",a,{capture:!0,passive:!0});window.addEventListener("touchstart",a,{capture:!0,passive:!0});window.addEventListener("keydown",a,{capture:!0,passive:!0});}).call(this);
+</script><script data-bard-client-injected="true">(function() {
+  const originalConsoleLog = console.log;
+  const originalConsoleError = console.error;
+
+    /**
+   * Normalizes an error event or a promise rejection reason into a structured error object.
+   * @param {*} errorEventOrReason The error object or reason.
+   * @return {object} Structured error data { message, name, stack }.
+   */
+  function getErrorObject(errorEventOrReason) {
+    if (errorEventOrReason instanceof Error) {
+      return {
+        message: errorEventOrReason.message,
+        name: errorEventOrReason.name,
+        stack: errorEventOrReason.stack,
+      };
+    }
+    // Fallback for non-Error objects.
+    try {
+      return {
+        message: JSON.stringify(errorEventOrReason),
+        name: 'UnknownErrorType',
+        stack: null,
+      };
+    } catch (e) {
+      return {
+        message: String(errorEventOrReason),
+        name: 'UnknownErrorTypeNonStringifiable',
+        stack: null,
+      };
+    }
+  }
+
+  /**
+   * Converts an array of arguments (from log/error) into a single string.
+   * Handles Error objects specially to include their message and stack.
+   * @param {Array<*>} args - Arguments passed to console methods.
+   * @return {string} A string representation of the arguments.
+   */
+  function stringifyArgs(args) {
+    return args
+      .map((arg) => {
+        if (arg instanceof Error) {
+          const {message, stack} = arg;
+          return `Error: ${message}${stack ? ('\nStack: ' + stack) : ''}`;
+        }
+        if (typeof arg === 'object' && arg !== null) {
+          try {
+            return JSON.stringify(arg);
+          } catch (error) {
+            return '[Circular Object]';
+          }
+        } else {
+          return String(arg);
+        }
+      })
+      .join(' ');
+  }
+
+  console.log = function(...args) {
+    const logString = stringifyArgs(args);
+    window.parent.postMessage({ type: 'log', message: logString }, '*');
+    originalConsoleLog.apply(console, args);
+  };
+
+  console.error = function(...args) {
+    let errorData;
+    if (args.length > 0 && args[0] instanceof Error) {
+      const err = args[0];
+      // If the first arg is an Error, capture its details.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        ...getErrorObject(err),
+        rawArgsString: stringifyArgs(args.slice(1)),
+        timestamp: new Date().toISOString(),
+      };
+    } else {
+      // If not an Error object, treat all args as a general error message.
+      errorData = {
+        type: 'error',
+        source: 'CONSOLE_ERROR',
+        message: stringifyArgs(args),
+        name: 'ConsoleLoggedError',
+        stack: null,
+        timestamp: new Date().toISOString(),
+      };
+    }
+    window.parent.postMessage(errorData, '*');
+    originalConsoleError.apply(console, args);
+  };
+
+  // Listen for global unhandled synchronous errors.
+  window.addEventListener('error', function(event) {
+    const errorDetails = event.error ? getErrorObject(event.error) : {
+      message: event.message,
+      name: 'GlobalError',
+      stack: null,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+    };
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'global',
+      ...errorDetails,
+      message: errorDetails.message || event.message,
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+  // Listen for unhandled promise rejections (asynchronous errors).
+  window.addEventListener('unhandledrejection', function(event) {
+    const errorDetails = getErrorObject(event.reason);
+
+    window.parent.postMessage({
+      type: 'error',
+      source: 'unhandledrejection',
+      ...errorDetails,
+      message: errorDetails.message || 'Unhandled Promise Rejection',
+      timestamp: new Date().toISOString(),
+    }, '*');
+  });
+
+})();</script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Lưu Đồ Chi Tiết &amp; Hướng Dẫn Từng Bước — Jarvis Sales Instant Lending (VPBank)</title>
+
+  <!-- Google Sans & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin="">
+  <link href="https://fonts.googleapis.com/css2?family=Google+Sans:wght@400;500;600;700&amp;family=Inter:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+
+  <!-- Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['"Google Sans"', '"Inter"', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+          colors: {
+            vpb: {
+              green: '#00B353',
+              greenBrand: '#00A651',
+              greenDark: '#007A3B',
+              teal: '#018581',
+              blue: '#015DAA',
+              blueSky: '#0F9ED5',
+              navy: '#0E2841',
+              ink: '#1C2B36',
+              slate: '#3C5468',
+              mint: '#F0F9F4',
+              mintSoft: '#E6F5EC',
+              ice: '#EAF6FB',
+              amber: '#E08A1E',
+              coral: '#E97132',
+            }
+          }
+        }
+      }
+    };
+  </script>
+
+  <!-- KaTeX CDN -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.css">
+  <script defer="" src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/katex.min.js" crossorigin="anonymous"></script>
+  <script defer="" src="https://cdn.jsdelivr.net/npm/katex@0.16.8/dist/contrib/auto-render.min.js" crossorigin="anonymous"></script>
+
+  <!-- React Flow CSS -->
+  <link rel="stylesheet" href="https://esm.sh/reactflow@11.11.4/dist/style.css">
+
+  <style>
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: "Google Sans", "Inter", system-ui, -apple-system, sans-serif;
+      line-height: 1.8;
+      color: #1C2B36;
+      background-color: #F8FAFC;
+    }
+    .vpb-ambient-bg {
+      background-color: #F8FAFC;
+      background-image:
+        radial-gradient(circle at 8% 6%, rgba(0, 179, 83, 0.08) 0%, transparent 32%),
+        radial-gradient(circle at 92% 14%, rgba(1, 93, 170, 0.09) 0%, transparent 36%),
+        radial-gradient(circle at 50% 60%, rgba(1, 133, 129, 0.04) 0%, transparent 45%);
+    }
+    .vpb-grad-diag { background: linear-gradient(135deg, #00B353 0%, #018581 50%, #015DAA 100%); }
+    .vpb-grad-bar { background: linear-gradient(90deg, #00B353 0%, #018581 50%, #015DAA 100%); }
+    .vpb-grad-table { background: linear-gradient(90deg, #00A651 0%, #018581 50%, #015DAA 100%); }
+    .vpb-left-accent { position: relative; }
+    .vpb-left-accent::before {
+      content: "";
+      position: absolute; left: 0; top: 0; bottom: 0; width: 6px;
+      background: linear-gradient(180deg, #00B353 0%, #015DAA 100%);
+      border-top-left-radius: 1rem; border-bottom-left-radius: 1rem;
+    }
+    .pill-active {
+      background: linear-gradient(135deg, #00B353 0%, #015DAA 100%);
+      color: #FFFFFF !important;
+      border-color: transparent !important;
+      box-shadow: 0 6px 16px -4px rgba(1, 93, 170, 0.35);
+    }
+    .step-card {
+      background: #FFFFFF;
+      border: 1px solid #DCE7ED;
+      border-radius: 1.15rem;
+      padding: 1.5rem;
+      transition: transform 0.2s ease, box-shadow 0.2s ease;
+      scroll-margin-top: 84px;
+    }
+    .step-card:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 12px 26px -8px rgba(14, 40, 65, 0.11);
+    }
+    .note-box {
+      background: #FFFBF2;
+      border: 1px solid #F3D8A8;
+      border-left: 4px solid #E08A1E;
+      border-radius: 0.75rem;
+      padding: 0.75rem 1rem;
+      font-size: 0.85rem;
+    }
+    .alert-box {
+      background: #FFF5F5;
+      border: 1px solid #F5C6CB;
+      border-left: 4px solid #C43E1C;
+      border-radius: 0.75rem;
+      padding: 0.75rem 1rem;
+      font-size: 0.85rem;
+    }
+    .react-flow__node { cursor: pointer; }
+    .react-flow__attribution { display: none !important; }
+    .katex-display { margin: 0.35rem 0 !important; overflow-x: auto; overflow-y: hidden; }
+    @media print {
+      body, .vpb-ambient-bg { background: #FFFFFF !important; background-image: none !important; color: #0E2841 !important; }
+      .no-print { display: none !important; }
+      .step-card, section { page-break-inside: avoid; break-inside: avoid; }
+      .vpb-grad-diag, .vpb-grad-bar, .vpb-grad-table { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    }
+  </style>
+<style>*, ::before, ::after{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }::backdrop{--tw-border-spacing-x:0;--tw-border-spacing-y:0;--tw-translate-x:0;--tw-translate-y:0;--tw-rotate:0;--tw-skew-x:0;--tw-skew-y:0;--tw-scale-x:1;--tw-scale-y:1;--tw-pan-x: ;--tw-pan-y: ;--tw-pinch-zoom: ;--tw-scroll-snap-strictness:proximity;--tw-gradient-from-position: ;--tw-gradient-via-position: ;--tw-gradient-to-position: ;--tw-ordinal: ;--tw-slashed-zero: ;--tw-numeric-figure: ;--tw-numeric-spacing: ;--tw-numeric-fraction: ;--tw-ring-inset: ;--tw-ring-offset-width:0px;--tw-ring-offset-color:#fff;--tw-ring-color:rgb(59 130 246 / 0.5);--tw-ring-offset-shadow:0 0 #0000;--tw-ring-shadow:0 0 #0000;--tw-shadow:0 0 #0000;--tw-shadow-colored:0 0 #0000;--tw-blur: ;--tw-brightness: ;--tw-contrast: ;--tw-grayscale: ;--tw-hue-rotate: ;--tw-invert: ;--tw-saturate: ;--tw-sepia: ;--tw-drop-shadow: ;--tw-backdrop-blur: ;--tw-backdrop-brightness: ;--tw-backdrop-contrast: ;--tw-backdrop-grayscale: ;--tw-backdrop-hue-rotate: ;--tw-backdrop-invert: ;--tw-backdrop-opacity: ;--tw-backdrop-saturate: ;--tw-backdrop-sepia: ;--tw-contain-size: ;--tw-contain-layout: ;--tw-contain-paint: ;--tw-contain-style: }/* ! tailwindcss v3.4.17 | MIT License | https://tailwindcss.com */*,::after,::before{box-sizing:border-box;border-width:0;border-style:solid;border-color:#e5e7eb}::after,::before{--tw-content:''}:host,html{line-height:1.5;-webkit-text-size-adjust:100%;-moz-tab-size:4;tab-size:4;font-family:"Google Sans", "Inter", system-ui, -apple-system, sans-serif;font-feature-settings:normal;font-variation-settings:normal;-webkit-tap-highlight-color:transparent}body{margin:0;line-height:inherit}hr{height:0;color:inherit;border-top-width:1px}abbr:where([title]){-webkit-text-decoration:underline dotted;text-decoration:underline dotted}h1,h2,h3,h4,h5,h6{font-size:inherit;font-weight:inherit}a{color:inherit;text-decoration:inherit}b,strong{font-weight:bolder}code,kbd,pre,samp{font-family:ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;font-feature-settings:normal;font-variation-settings:normal;font-size:1em}small{font-size:80%}sub,sup{font-size:75%;line-height:0;position:relative;vertical-align:baseline}sub{bottom:-.25em}sup{top:-.5em}table{text-indent:0;border-color:inherit;border-collapse:collapse}button,input,optgroup,select,textarea{font-family:inherit;font-feature-settings:inherit;font-variation-settings:inherit;font-size:100%;font-weight:inherit;line-height:inherit;letter-spacing:inherit;color:inherit;margin:0;padding:0}button,select{text-transform:none}button,input:where([type=button]),input:where([type=reset]),input:where([type=submit]){-webkit-appearance:button;background-color:transparent;background-image:none}:-moz-focusring{outline:auto}:-moz-ui-invalid{box-shadow:none}progress{vertical-align:baseline}::-webkit-inner-spin-button,::-webkit-outer-spin-button{height:auto}[type=search]{-webkit-appearance:textfield;outline-offset:-2px}::-webkit-search-decoration{-webkit-appearance:none}::-webkit-file-upload-button{-webkit-appearance:button;font:inherit}summary{display:list-item}blockquote,dd,dl,figure,h1,h2,h3,h4,h5,h6,hr,p,pre{margin:0}fieldset{margin:0;padding:0}legend{padding:0}menu,ol,ul{list-style:none;margin:0;padding:0}dialog{padding:0}textarea{resize:vertical}input::placeholder,textarea::placeholder{opacity:1;color:#9ca3af}[role=button],button{cursor:pointer}:disabled{cursor:default}audio,canvas,embed,iframe,img,object,svg,video{display:block;vertical-align:middle}img,video{max-width:100%;height:auto}[hidden]:where(:not([hidden=until-found])){display:none}.fixed{position:fixed}.right-5{right:1.25rem}.top-5{top:1.25rem}.z-50{z-index:50}.mx-auto{margin-left:auto;margin-right:auto}.mb-1{margin-bottom:0.25rem}.mb-10{margin-bottom:2.5rem}.mb-12{margin-bottom:3rem}.mb-2{margin-bottom:0.5rem}.mb-3{margin-bottom:0.75rem}.mb-4{margin-bottom:1rem}.mb-5{margin-bottom:1.25rem}.mb-8{margin-bottom:2rem}.mr-1{margin-right:0.25rem}.mt-1{margin-top:0.25rem}.block{display:block}.inline-block{display:inline-block}.flex{display:flex}.grid{display:grid}.hidden{display:none}.h-2\.5{height:0.625rem}.h-3\.5{height:0.875rem}.h-4{height:1rem}.h-5{height:1.25rem}.h-\[640px\]{height:640px}.w-2\.5{width:0.625rem}.w-4{width:1rem}.w-\[22\%\]{width:22%}.w-\[26\%\]{width:26%}.w-\[52\%\]{width:52%}.w-full{width:100%}.max-w-4xl{max-width:56rem}.max-w-6xl{max-width:72rem}.border-collapse{border-collapse:collapse}.list-decimal{list-style-type:decimal}.list-disc{list-style-type:disc}.grid-cols-1{grid-template-columns:repeat(1, minmax(0, 1fr))}.flex-wrap{flex-wrap:wrap}.items-center{align-items:center}.justify-between{justify-content:space-between}.gap-1\.5{gap:0.375rem}.gap-2{gap:0.5rem}.gap-2\.5{gap:0.625rem}.gap-3{gap:0.75rem}.gap-4{gap:1rem}.space-y-1 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.25rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.25rem * var(--tw-space-y-reverse))}.space-y-1\.5 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.375rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.375rem * var(--tw-space-y-reverse))}.space-y-2 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.5rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.5rem * var(--tw-space-y-reverse))}.space-y-3 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(0.75rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(0.75rem * var(--tw-space-y-reverse))}.space-y-4 > :not([hidden]) ~ :not([hidden]){--tw-space-y-reverse:0;margin-top:calc(1rem * calc(1 - var(--tw-space-y-reverse)));margin-bottom:calc(1rem * var(--tw-space-y-reverse))}.divide-y > :not([hidden]) ~ :not([hidden]){--tw-divide-y-reverse:0;border-top-width:calc(1px * calc(1 - var(--tw-divide-y-reverse)));border-bottom-width:calc(1px * var(--tw-divide-y-reverse))}.divide-\[\#E5EEF3\] > :not([hidden]) ~ :not([hidden]){--tw-divide-opacity:1;border-color:rgb(229 238 243 / var(--tw-divide-opacity, 1))}.overflow-hidden{overflow:hidden}.overflow-x-auto{overflow-x:auto}.rounded{border-radius:0.25rem}.rounded-2xl{border-radius:1rem}.rounded-full{border-radius:9999px}.rounded-lg{border-radius:0.5rem}.rounded-xl{border-radius:0.75rem}.rounded-r-lg{border-top-right-radius:0.5rem;border-bottom-right-radius:0.5rem}.border{border-width:1px}.border-2{border-width:2px}.border-b{border-bottom-width:1px}.border-l-4{border-left-width:4px}.border-l-\[6px\]{border-left-width:6px}.border-t{border-top-width:1px}.border-\[\#C43E1C\]{--tw-border-opacity:1;border-color:rgb(196 62 28 / var(--tw-border-opacity, 1))}.border-\[\#C6E5D5\]{--tw-border-opacity:1;border-color:rgb(198 229 213 / var(--tw-border-opacity, 1))}.border-\[\#CBE6F4\]{--tw-border-opacity:1;border-color:rgb(203 230 244 / var(--tw-border-opacity, 1))}.border-\[\#DCE7ED\]{--tw-border-opacity:1;border-color:rgb(220 231 237 / var(--tw-border-opacity, 1))}.border-\[\#E5EEF3\]{--tw-border-opacity:1;border-color:rgb(229 238 243 / var(--tw-border-opacity, 1))}.border-\[\#F3D8A8\]{--tw-border-opacity:1;border-color:rgb(243 216 168 / var(--tw-border-opacity, 1))}.border-\[\#F5C6CB\]{--tw-border-opacity:1;border-color:rgb(245 198 203 / var(--tw-border-opacity, 1))}.border-vpb-amber{--tw-border-opacity:1;border-color:rgb(224 138 30 / var(--tw-border-opacity, 1))}.border-vpb-blue{--tw-border-opacity:1;border-color:rgb(1 93 170 / var(--tw-border-opacity, 1))}.border-vpb-green{--tw-border-opacity:1;border-color:rgb(0 179 83 / var(--tw-border-opacity, 1))}.border-vpb-greenBrand{--tw-border-opacity:1;border-color:rgb(0 166 81 / var(--tw-border-opacity, 1))}.border-vpb-greenDark{--tw-border-opacity:1;border-color:rgb(0 122 59 / var(--tw-border-opacity, 1))}.border-l-vpb-amber{--tw-border-opacity:1;border-left-color:rgb(224 138 30 / var(--tw-border-opacity, 1))}.border-l-vpb-blue{--tw-border-opacity:1;border-left-color:rgb(1 93 170 / var(--tw-border-opacity, 1))}.border-l-vpb-greenBrand{--tw-border-opacity:1;border-left-color:rgb(0 166 81 / var(--tw-border-opacity, 1))}.border-l-vpb-greenDark{--tw-border-opacity:1;border-left-color:rgb(0 122 59 / var(--tw-border-opacity, 1))}.bg-\[\#E6F5EC\]{--tw-bg-opacity:1;background-color:rgb(230 245 236 / var(--tw-bg-opacity, 1))}.bg-\[\#EAF6FB\]{--tw-bg-opacity:1;background-color:rgb(234 246 251 / var(--tw-bg-opacity, 1))}.bg-\[\#F4FBF7\]{--tw-bg-opacity:1;background-color:rgb(244 251 247 / var(--tw-bg-opacity, 1))}.bg-\[\#F5FAFD\]{--tw-bg-opacity:1;background-color:rgb(245 250 253 / var(--tw-bg-opacity, 1))}.bg-\[\#FAFCFD\]{--tw-bg-opacity:1;background-color:rgb(250 252 253 / var(--tw-bg-opacity, 1))}.bg-\[\#FFF5F5\]{--tw-bg-opacity:1;background-color:rgb(255 245 245 / var(--tw-bg-opacity, 1))}.bg-\[\#FFFBF2\]{--tw-bg-opacity:1;background-color:rgb(255 251 242 / var(--tw-bg-opacity, 1))}.bg-slate-100{--tw-bg-opacity:1;background-color:rgb(241 245 249 / var(--tw-bg-opacity, 1))}.bg-vpb-green{--tw-bg-opacity:1;background-color:rgb(0 179 83 / var(--tw-bg-opacity, 1))}.bg-vpb-ice{--tw-bg-opacity:1;background-color:rgb(234 246 251 / var(--tw-bg-opacity, 1))}.bg-vpb-mintSoft{--tw-bg-opacity:1;background-color:rgb(230 245 236 / var(--tw-bg-opacity, 1))}.bg-vpb-navy{--tw-bg-opacity:1;background-color:rgb(14 40 65 / var(--tw-bg-opacity, 1))}.bg-white{--tw-bg-opacity:1;background-color:rgb(255 255 255 / var(--tw-bg-opacity, 1))}.bg-white\/10{background-color:rgb(255 255 255 / 0.1)}.bg-white\/15{background-color:rgb(255 255 255 / 0.15)}.bg-white\/20{background-color:rgb(255 255 255 / 0.2)}.bg-white\/95{background-color:rgb(255 255 255 / 0.95)}.bg-gradient-to-r{background-image:linear-gradient(to right, var(--tw-gradient-stops))}.from-\[\#F0F9F4\]{--tw-gradient-from:#F0F9F4 var(--tw-gradient-from-position);--tw-gradient-to:rgb(240 249 244 / 0) var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), var(--tw-gradient-to)}.via-white{--tw-gradient-to:rgb(255 255 255 / 0)  var(--tw-gradient-to-position);--tw-gradient-stops:var(--tw-gradient-from), #fff var(--tw-gradient-via-position), var(--tw-gradient-to)}.to-\[\#EAF6FB\]{--tw-gradient-to:#EAF6FB var(--tw-gradient-to-position)}.p-2\.5{padding:0.625rem}.p-3{padding:0.75rem}.p-3\.5{padding:0.875rem}.p-4{padding:1rem}.p-5{padding:1.25rem}.p-6{padding:1.5rem}.px-2\.5{padding-left:0.625rem;padding-right:0.625rem}.px-3{padding-left:0.75rem;padding-right:0.75rem}.px-3\.5{padding-left:0.875rem;padding-right:0.875rem}.px-4{padding-left:1rem;padding-right:1rem}.px-5{padding-left:1.25rem;padding-right:1.25rem}.py-0\.5{padding-top:0.125rem;padding-bottom:0.125rem}.py-1{padding-top:0.25rem;padding-bottom:0.25rem}.py-1\.5{padding-top:0.375rem;padding-bottom:0.375rem}.py-2\.5{padding-top:0.625rem;padding-bottom:0.625rem}.py-3{padding-top:0.75rem;padding-bottom:0.75rem}.py-8{padding-top:2rem;padding-bottom:2rem}.pl-5{padding-left:1.25rem}.pl-8{padding-left:2rem}.pt-2{padding-top:0.5rem}.text-left{text-align:left}.text-center{text-align:center}.text-2xl{font-size:1.5rem;line-height:2rem}.text-3xl{font-size:1.875rem;line-height:2.25rem}.text-base{font-size:1rem;line-height:1.5rem}.text-lg{font-size:1.125rem;line-height:1.75rem}.text-sm{font-size:0.875rem;line-height:1.25rem}.text-xl{font-size:1.25rem;line-height:1.75rem}.text-xs{font-size:0.75rem;line-height:1rem}.font-bold{font-weight:700}.font-semibold{font-weight:600}.uppercase{text-transform:uppercase}.leading-relaxed{line-height:1.625}.leading-tight{line-height:1.25}.tracking-tight{letter-spacing:-0.025em}.tracking-wider{letter-spacing:0.05em}.text-\[\#B96C09\]{--tw-text-opacity:1;color:rgb(185 108 9 / var(--tw-text-opacity, 1))}.text-\[\#C43E1C\]{--tw-text-opacity:1;color:rgb(196 62 28 / var(--tw-text-opacity, 1))}.text-emerald-100{--tw-text-opacity:1;color:rgb(209 250 229 / var(--tw-text-opacity, 1))}.text-sky-100{--tw-text-opacity:1;color:rgb(224 242 254 / var(--tw-text-opacity, 1))}.text-slate-200{--tw-text-opacity:1;color:rgb(226 232 240 / var(--tw-text-opacity, 1))}.text-vpb-blue{--tw-text-opacity:1;color:rgb(1 93 170 / var(--tw-text-opacity, 1))}.text-vpb-greenBrand{--tw-text-opacity:1;color:rgb(0 166 81 / var(--tw-text-opacity, 1))}.text-vpb-greenDark{--tw-text-opacity:1;color:rgb(0 122 59 / var(--tw-text-opacity, 1))}.text-vpb-ink{--tw-text-opacity:1;color:rgb(28 43 54 / var(--tw-text-opacity, 1))}.text-vpb-navy{--tw-text-opacity:1;color:rgb(14 40 65 / var(--tw-text-opacity, 1))}.text-vpb-slate{--tw-text-opacity:1;color:rgb(60 84 104 / var(--tw-text-opacity, 1))}.text-white{--tw-text-opacity:1;color:rgb(255 255 255 / var(--tw-text-opacity, 1))}.underline{-webkit-text-decoration-line:underline;text-decoration-line:underline}.antialiased{-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale}.opacity-90{opacity:0.9}.opacity-95{opacity:0.95}.shadow-lg{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-md{--tw-shadow:0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 4px 6px -1px var(--tw-shadow-color), 0 2px 4px -2px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.shadow-sm{--tw-shadow:0 1px 2px 0 rgb(0 0 0 / 0.05);--tw-shadow-colored:0 1px 2px 0 var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.backdrop-blur{--tw-backdrop-blur:blur(8px);-webkit-backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia);backdrop-filter:var(--tw-backdrop-blur) var(--tw-backdrop-brightness) var(--tw-backdrop-contrast) var(--tw-backdrop-grayscale) var(--tw-backdrop-hue-rotate) var(--tw-backdrop-invert) var(--tw-backdrop-opacity) var(--tw-backdrop-saturate) var(--tw-backdrop-sepia)}.transition-all{transition-property:all;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.transition-colors{transition-property:color, background-color, border-color, fill, stroke, -webkit-text-decoration-color;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke;transition-property:color, background-color, border-color, text-decoration-color, fill, stroke, -webkit-text-decoration-color;transition-timing-function:cubic-bezier(0.4, 0, 0.2, 1);transition-duration:150ms}.selection\:bg-vpb-mintSoft *::selection{--tw-bg-opacity:1;background-color:rgb(230 245 236 / var(--tw-bg-opacity, 1))}.selection\:text-vpb-navy *::selection{--tw-text-opacity:1;color:rgb(14 40 65 / var(--tw-text-opacity, 1))}.selection\:bg-vpb-mintSoft::selection{--tw-bg-opacity:1;background-color:rgb(230 245 236 / var(--tw-bg-opacity, 1))}.selection\:text-vpb-navy::selection{--tw-text-opacity:1;color:rgb(14 40 65 / var(--tw-text-opacity, 1))}.hover\:-translate-y-0\.5:hover{--tw-translate-y:-0.125rem;transform:translate(var(--tw-translate-x), var(--tw-translate-y)) rotate(var(--tw-rotate)) skewX(var(--tw-skew-x)) skewY(var(--tw-skew-y)) scaleX(var(--tw-scale-x)) scaleY(var(--tw-scale-y))}.hover\:border-vpb-greenBrand:hover{--tw-border-opacity:1;border-color:rgb(0 166 81 / var(--tw-border-opacity, 1))}.hover\:bg-\[\#FFFBF2\]:hover{--tw-bg-opacity:1;background-color:rgb(255 251 242 / var(--tw-bg-opacity, 1))}.hover\:bg-vpb-green:hover{--tw-bg-opacity:1;background-color:rgb(0 179 83 / var(--tw-bg-opacity, 1))}.hover\:bg-vpb-ice:hover{--tw-bg-opacity:1;background-color:rgb(234 246 251 / var(--tw-bg-opacity, 1))}.hover\:bg-vpb-mint:hover{--tw-bg-opacity:1;background-color:rgb(240 249 244 / var(--tw-bg-opacity, 1))}.hover\:shadow-lg:hover{--tw-shadow:0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 10px 15px -3px var(--tw-shadow-color), 0 4px 6px -4px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}.hover\:shadow-xl:hover{--tw-shadow:0 20px 25px -5px rgb(0 0 0 / 0.1), 0 8px 10px -6px rgb(0 0 0 / 0.1);--tw-shadow-colored:0 20px 25px -5px var(--tw-shadow-color), 0 8px 10px -6px var(--tw-shadow-color);box-shadow:var(--tw-ring-offset-shadow, 0 0 #0000), var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow)}@media (min-width: 640px){.sm\:inline{display:inline}.sm\:h-\[720px\]{height:720px}.sm\:p-10{padding:2.5rem}.sm\:p-5{padding:1.25rem}.sm\:p-6{padding:1.5rem}.sm\:p-8{padding:2rem}.sm\:px-6{padding-left:1.5rem;padding-right:1.5rem}.sm\:py-12{padding-top:3rem;padding-bottom:3rem}.sm\:pl-10{padding-left:2.5rem}.sm\:text-3xl{font-size:1.875rem;line-height:2.25rem}.sm\:text-4xl{font-size:2.25rem;line-height:2.5rem}.sm\:text-base{font-size:1rem;line-height:1.5rem}.sm\:text-lg{font-size:1.125rem;line-height:1.75rem}.sm\:text-sm{font-size:0.875rem;line-height:1.25rem}}@media (min-width: 768px){.md\:grid-cols-2{grid-template-columns:repeat(2, minmax(0, 1fr))}.md\:grid-cols-3{grid-template-columns:repeat(3, minmax(0, 1fr))}}@media (min-width: 1024px){.lg\:px-8{padding-left:2rem;padding-right:2rem}.lg\:text-\[2\.5rem\]{font-size:2.5rem}}</style></head>
+<body class="vpb-ambient-bg antialiased selection:bg-vpb-mintSoft selection:text-vpb-navy">
+
+  <!-- Fixed 1-Click Utility Buttons -->
+  <div class="no-print fixed top-5 right-5 z-50 flex items-center gap-2">
+    <button onclick="window.print()" title="In hoặc Lưu PDF" class="flex items-center gap-1.5 px-4 py-2.5 rounded-full bg-white/95 backdrop-blur border border-[#DCE7ED] text-vpb-navy text-xs sm:text-sm font-semibold shadow-md hover:shadow-lg hover:-translate-y-0.5 transition-all">
+      <svg class="w-4 h-4 text-vpb-blue" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M6 9V2h12v7M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2M6 14h12v8H6v-8z"></path></svg>
+      <span class="hidden sm:inline">In / PDF</span>
+    </button>
+    <button onclick="downloadHTML()" title="Tải xuống file HTML độc lập" class="vpb-grad-diag flex items-center gap-2 px-5 py-2.5 rounded-full text-white text-xs sm:text-sm font-semibold shadow-lg hover:shadow-xl hover:-translate-y-0.5 transition-all">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 16v2a2 2 0 002 2h12a2 2 0 002-2v-2M7 10l5 5 5-5M12 15V3"></path></svg>
+      <span>Tải HTML</span>
+    </button>
+  </div>
+
+  <!-- Main Container -->
+  <div class="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-12">
+
+    <!-- HERO HEADER -->
+    <header class="bg-white rounded-2xl border border-[#DCE7ED] shadow-sm overflow-hidden mb-8">
+      <div class="h-2.5 vpb-grad-bar"></div>
+      <div class="p-6 sm:p-10">
+        <div class="flex flex-wrap items-center gap-2.5 mb-4">
+          <span class="vpb-grad-diag text-white text-xs font-bold uppercase tracking-wider px-3.5 py-1 rounded-full">VPBank • Process Flowchart &amp; Playbook</span>
+          <span class="bg-vpb-mintSoft text-vpb-greenDark text-xs font-semibold px-3 py-1 rounded-full border border-[#C6E5D5]">Jarvis Sales Instant Lending (JarvisX)</span>
+          <span class="bg-vpb-ice text-vpb-blue text-xs font-semibold px-3 py-1 rounded-full border border-[#CBE6F4]">15 Bước • 7 Cổng Kiểm Tra • 4 Vai Trò</span>
+        </div>
+        <h1 class="text-3xl sm:text-4xl lg:text-[2.5rem] font-bold text-vpb-navy leading-tight tracking-tight mb-3">
+          Lưu Đồ Luồng Đăng Ký &amp; Phê Duyệt <span class="text-vpb-greenBrand">JarvisX</span> <span class="text-vpb-blue">(Chi Tiết Từng Bước)</span>
+        </h1>
+        <p class="text-base sm:text-lg text-vpb-slate max-w-4xl">
+          Sơ đồ tương tác tái hiện trọn vẹn từng nút thao tác, cổng quyết định, nhánh rẽ <strong>Đạt / Vi phạm / CBQL Return / CO Return</strong> và bảng hướng dẫn thực hành chi tiết từ bước <strong>Đăng nhập</strong> đến <strong>Sinh thẻ tức thì / Giải ngân tự động</strong>.
+        </p>
+      </div>
+    </header>
+
+    <!-- ABSTRACT & FORMULA CARD -->
+    <section class="vpb-left-accent bg-white rounded-2xl border border-[#DCE7ED] shadow-sm p-6 sm:p-8 pl-8 sm:pl-10 mb-8">
+      <div class="text-xs font-bold uppercase tracking-wider text-vpb-greenDark mb-2">Bản Chất Luồng Vận Hành 3 Vòng Check LOS</div>
+      <p class="text-sm sm:text-base text-vpb-ink mb-4">
+        Toàn bộ hành trình một hồ sơ tín chấp (<strong>CC / UPL / OD</strong>) đi qua <strong>4 nhóm tác nhân</strong> (Sales, CBQL, Hệ thống IL LOS, Khách hàng) và <strong>7 chốt chặn kiểm soát</strong>. Nếu vi phạm tại bất kỳ chốt chặn nào, hồ sơ chuyển về nhánh <strong>Dừng hồ sơ</strong>; nếu thiếu thông tin/chứng từ ở Bước 11 hoặc 12, hồ sơ đi theo vòng lặp <strong>CBQL Return</strong> hoặc <strong>CO Return</strong>.
+      </p>
+      <div class="bg-gradient-to-r from-[#F0F9F4] via-white to-[#EAF6FB] border border-[#C6E5D5] rounded-xl p-4 text-center text-sm overflow-x-auto space-y-2">
+        <div><span><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mrow><mtext>Lu</mtext><mover accent="true"><mover accent="true"><mtext>o</mtext><mo>ˆ</mo></mover><mo>ˋ</mo></mover><mtext>ng&nbsp;Chuẩn</mtext></mrow><mo>=</mo><mtext>Lead&nbsp;(WF&nbsp;1.1&nbsp;&amp;&nbsp;1.2&nbsp;+&nbsp;Consent)</mtext><mover><mo stretchy="true" minsize="3.0em">→</mo><mpadded width="+0.6em" lspace="0.3em"><mtext>R1</mtext></mpadded></mover><mtext>App&nbsp;(WF&nbsp;2.1&nbsp;&amp;&nbsp;2.2)</mtext><mover><mo stretchy="true" minsize="3.0em">→</mo><mpadded width="+0.6em" lspace="0.3em"><mtext>R2</mtext></mpadded></mover><mtext>WF&nbsp;3.1&nbsp;&amp;&nbsp;3.2&nbsp;+&nbsp;PKYC</mtext><mover><mo stretchy="true" minsize="3.0em">→</mo><mpadded width="+0.6em" lspace="0.3em"><mtext>CBQL&nbsp;+&nbsp;R3</mtext></mpadded></mover><mrow><mtext>CBQL&nbsp;&amp;&nbsp;KH&nbsp;K</mtext><mover accent="true"><mtext>y</mtext><mo>ˊ</mo></mover><mtext>&nbsp;HĐ</mtext></mrow><mover><mo stretchy="true" minsize="3.0em">→</mo><mpadded width="+0.6em" lspace="0.3em"><mtext>Đạt&nbsp;ĐK</mtext></mpadded></mover><mrow><mtext>Giải&nbsp;ng</mtext><mover accent="true"><mtext>a</mtext><mo>ˆ</mo></mover><mtext>n</mtext></mrow></mrow><annotation encoding="application/x-tex">\text{Luồng Chuẩn} = \text{Lead (WF 1.1 \&amp; 1.2 + Consent)} \xrightarrow{\text{R1}} \text{App (WF 2.1 \&amp; 2.2)} \xrightarrow{\text{R2}} \text{WF 3.1 \&amp; 3.2 + PKYC} \xrightarrow{\text{CBQL + R3}} \text{CBQL \&amp; KH Ký HĐ} \xrightarrow{\text{Đạt ĐK}} \text{Giải ngân}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="base"><span class="strut" style="height: 1.1523em; vertical-align: -0.1944em;"></span><span class="mord text"><span class="mord">Lu</span><span class="mord accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height: 0.9579em;"><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="mord accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height: 0.6944em;"><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="mord">o</span></span><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="accent-body" style="left: -0.25em;"><span class="mord">ˆ</span></span></span></span></span></span></span></span><span class="" style="top: -3.2634em;"><span class="pstrut" style="height: 3em;"></span><span class="accent-body" style="left: -0.25em;"><span class="mord">ˋ</span></span></span></span></span></span></span><span class="mord">ng&nbsp;Chuẩn</span></span><span class="mspace" style="margin-right: 0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right: 0.2778em;"></span></span><span class="base"><span class="strut" style="height: 1.3503em; vertical-align: -0.25em;"></span><span class="mord text"><span class="mord">Lead&nbsp;(WF&nbsp;1.1&nbsp;&amp;&nbsp;1.2&nbsp;+&nbsp;Consent)</span></span><span class="mspace" style="margin-right: 0.2778em;"></span><span class="mrel x-arrow"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height: 1.1003em;"><span class="" style="top: -3.322em;"><span class="pstrut" style="height: 2.7em;"></span><span class="sizing reset-size6 size3 mtight x-arrow-pad"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">R1</span></span></span></span></span><span class="svg-align" style="top: -2.689em;"><span class="pstrut" style="height: 2.7em;"></span><span class="hide-tail" style="height: 0.522em; min-width: 1.469em;"><svg width="400em" height="0.522em" viewBox="0 0 400000 522" preserveAspectRatio="xMaxYMin slice"><path d="M0 241v40h399891c-47.3 35.3-84 78-110 128
+-16.7 32-27.7 63.7-33 95 0 1.3-.2 2.7-.5 4-.3 1.3-.5 2.3-.5 3 0 7.3 6.7 11 20
+ 11 8 0 13.2-.8 15.5-2.5 2.3-1.7 4.2-5.5 5.5-11.5 2-13.3 5.7-27 11-41 14.7-44.7
+ 39-84.5 73-119.5s73.7-60.2 119-75.5c6-2 9-5.7 9-11s-3-9-9-11c-45.3-15.3-85
+-40.5-119-75.5s-58.3-74.8-73-119.5c-4.7-14-8.3-27.3-11-40-1.3-6.7-3.2-10.8-5.5
+-12.5-2.3-1.7-7.5-2.5-15.5-2.5-14 0-21 3.7-21 11 0 2 2 10.3 6 25 20.7 83.3 67
+ 151.7 139 205zm0 0v40h399900v-40z"></path></svg></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height: 0.011em;"><span class=""></span></span></span></span></span><span class="mspace" style="margin-right: 0.2778em;"></span></span><span class="base"><span class="strut" style="height: 1.3503em; vertical-align: -0.25em;"></span><span class="mord text"><span class="mord">App&nbsp;(WF&nbsp;2.1&nbsp;&amp;&nbsp;2.2)</span></span><span class="mspace" style="margin-right: 0.2778em;"></span><span class="mrel x-arrow"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height: 1.1003em;"><span class="" style="top: -3.322em;"><span class="pstrut" style="height: 2.7em;"></span><span class="sizing reset-size6 size3 mtight x-arrow-pad"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">R2</span></span></span></span></span><span class="svg-align" style="top: -2.689em;"><span class="pstrut" style="height: 2.7em;"></span><span class="hide-tail" style="height: 0.522em; min-width: 1.469em;"><svg width="400em" height="0.522em" viewBox="0 0 400000 522" preserveAspectRatio="xMaxYMin slice"><path d="M0 241v40h399891c-47.3 35.3-84 78-110 128
+-16.7 32-27.7 63.7-33 95 0 1.3-.2 2.7-.5 4-.3 1.3-.5 2.3-.5 3 0 7.3 6.7 11 20
+ 11 8 0 13.2-.8 15.5-2.5 2.3-1.7 4.2-5.5 5.5-11.5 2-13.3 5.7-27 11-41 14.7-44.7
+ 39-84.5 73-119.5s73.7-60.2 119-75.5c6-2 9-5.7 9-11s-3-9-9-11c-45.3-15.3-85
+-40.5-119-75.5s-58.3-74.8-73-119.5c-4.7-14-8.3-27.3-11-40-1.3-6.7-3.2-10.8-5.5
+-12.5-2.3-1.7-7.5-2.5-15.5-2.5-14 0-21 3.7-21 11 0 2 2 10.3 6 25 20.7 83.3 67
+ 151.7 139 205zm0 0v40h399900v-40z"></path></svg></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height: 0.011em;"><span class=""></span></span></span></span></span><span class="mspace" style="margin-right: 0.2778em;"></span></span><span class="base"><span class="strut" style="height: 1.1837em; vertical-align: -0.0833em;"></span><span class="mord text"><span class="mord">WF&nbsp;3.1&nbsp;&amp;&nbsp;3.2&nbsp;+&nbsp;PKYC</span></span><span class="mspace" style="margin-right: 0.2778em;"></span><span class="mrel x-arrow"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height: 1.1003em;"><span class="" style="top: -3.322em;"><span class="pstrut" style="height: 2.7em;"></span><span class="sizing reset-size6 size3 mtight x-arrow-pad"><span class="mord mtight"><span class="mord text mtight"><span class="mord mtight">CBQL&nbsp;+&nbsp;R3</span></span></span></span></span><span class="svg-align" style="top: -2.689em;"><span class="pstrut" style="height: 2.7em;"></span><span class="hide-tail" style="height: 0.522em; min-width: 1.469em;"><svg width="400em" height="0.522em" viewBox="0 0 400000 522" preserveAspectRatio="xMaxYMin slice"><path d="M0 241v40h399891c-47.3 35.3-84 78-110 128
+-16.7 32-27.7 63.7-33 95 0 1.3-.2 2.7-.5 4-.3 1.3-.5 2.3-.5 3 0 7.3 6.7 11 20
+ 11 8 0 13.2-.8 15.5-2.5 2.3-1.7 4.2-5.5 5.5-11.5 2-13.3 5.7-27 11-41 14.7-44.7
+ 39-84.5 73-119.5s73.7-60.2 119-75.5c6-2 9-5.7 9-11s-3-9-9-11c-45.3-15.3-85
+-40.5-119-75.5s-58.3-74.8-73-119.5c-4.7-14-8.3-27.3-11-40-1.3-6.7-3.2-10.8-5.5
+-12.5-2.3-1.7-7.5-2.5-15.5-2.5-14 0-21 3.7-21 11 0 2 2 10.3 6 25 20.7 83.3 67
+ 151.7 139 205zm0 0v40h399900v-40z"></path></svg></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height: 0.011em;"><span class=""></span></span></span></span></span><span class="mspace" style="margin-right: 0.2778em;"></span></span><span class="base"><span class="strut" style="height: 1.2948em; vertical-align: -0.1944em;"></span><span class="mord text"><span class="mord">CBQL&nbsp;&amp;&nbsp;KH&nbsp;K</span><span class="mord accent"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height: 0.6944em;"><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="mord">y</span></span><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="accent-body" style="left: -0.25em;"><span class="mord">ˊ</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height: 0.1944em;"><span class=""></span></span></span></span></span><span class="mord">&nbsp;H</span><span class="mord latin_fallback">Đ</span></span><span class="mspace" style="margin-right: 0.2778em;"></span><span class="mrel x-arrow"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height: 1.1003em;"><span class="" style="top: -3.322em;"><span class="pstrut" style="height: 2.7em;"></span><span class="sizing reset-size6 size3 mtight x-arrow-pad"><span class="mord mtight"><span class="mord text mtight"><span class="mord latin_fallback mtight">Đ</span><span class="mord mtight">ạt&nbsp;</span><span class="mord latin_fallback mtight">Đ</span><span class="mord mtight">K</span></span></span></span></span><span class="svg-align" style="top: -2.689em;"><span class="pstrut" style="height: 2.7em;"></span><span class="hide-tail" style="height: 0.522em; min-width: 1.469em;"><svg width="400em" height="0.522em" viewBox="0 0 400000 522" preserveAspectRatio="xMaxYMin slice"><path d="M0 241v40h399891c-47.3 35.3-84 78-110 128
+-16.7 32-27.7 63.7-33 95 0 1.3-.2 2.7-.5 4-.3 1.3-.5 2.3-.5 3 0 7.3 6.7 11 20
+ 11 8 0 13.2-.8 15.5-2.5 2.3-1.7 4.2-5.5 5.5-11.5 2-13.3 5.7-27 11-41 14.7-44.7
+ 39-84.5 73-119.5s73.7-60.2 119-75.5c6-2 9-5.7 9-11s-3-9-9-11c-45.3-15.3-85
+-40.5-119-75.5s-58.3-74.8-73-119.5c-4.7-14-8.3-27.3-11-40-1.3-6.7-3.2-10.8-5.5
+-12.5-2.3-1.7-7.5-2.5-15.5-2.5-14 0-21 3.7-21 11 0 2 2 10.3 6 25 20.7 83.3 67
+ 151.7 139 205zm0 0v40h399900v-40z"></path></svg></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height: 0.011em;"><span class=""></span></span></span></span></span><span class="mspace" style="margin-right: 0.2778em;"></span></span><span class="base"><span class="strut" style="height: 0.8889em; vertical-align: -0.1944em;"></span><span class="mord text"><span class="mord">Giải&nbsp;ng</span><span class="mord accent"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height: 0.6944em;"><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="mord">a</span></span><span class="" style="top: -3em;"><span class="pstrut" style="height: 3em;"></span><span class="accent-body" style="left: -0.25em;"><span class="mord">ˆ</span></span></span></span></span></span></span><span class="mord">n</span></span></span></span></span></span></span></div>
+      </div>
+    </section>
+
+    <!-- 2-COLUMN TOC -->
+    <nav class="no-print bg-white rounded-2xl border border-[#DCE7ED] shadow-sm p-6 mb-10">
+      <h2 class="text-base font-bold text-vpb-navy flex items-center gap-2 mb-4">
+        <span class="w-2.5 h-5 rounded-full vpb-grad-diag inline-block"></span>
+        Mục Lục Nhanh
+      </h2>
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5 text-sm">
+        <a href="#sec-flow" class="flex items-center gap-2.5 p-2.5 rounded-xl border border-[#E5EEF3] hover:border-vpb-greenBrand hover:bg-vpb-mint transition-all"><span class="font-bold text-vpb-greenDark">01.</span><span>Lưu đồ tương tác đầy đủ (Bấm từng ô để xem nhanh)</span></a>
+        <a href="#phase-3" class="flex items-center gap-2.5 p-2.5 rounded-xl border border-[#E5EEF3] hover:border-vpb-greenBrand hover:bg-vpb-mint transition-all"><span class="font-bold text-vpb-blue">04.</span><span>Giai đoạn 3: WF 3.1, WF 3.2, CBQL duyệt &amp; LOS Round 3 (Bước 10–12)</span></a>
+        <a href="#phase-1" class="flex items-center gap-2.5 p-2.5 rounded-xl border border-[#E5EEF3] hover:border-vpb-greenBrand hover:bg-vpb-mint transition-all"><span class="font-bold text-vpb-greenDark">02.</span><span>Giai đoạn 1: Đăng nhập, Khởi tạo &amp; Universal Round 1 (Bước 0–4)</span></a>
+        <a href="#phase-4" class="flex items-center gap-2.5 p-2.5 rounded-xl border border-[#E5EEF3] hover:border-vpb-greenBrand hover:bg-vpb-mint transition-all"><span class="font-bold text-vpb-blue">05.</span><span>Giai đoạn 4: Xác nhận song song, Check ĐK &amp; Giải ngân (Bước 13–15)</span></a>
+        <a href="#phase-2" class="flex items-center gap-2.5 p-2.5 rounded-xl border border-[#E5EEF3] hover:border-vpb-greenBrand hover:bg-vpb-mint transition-all"><span class="font-bold text-vpb-greenDark">03.</span><span>Giai đoạn 2: Hạn mức PDT, Chính sách &amp; LOS Round 2 (Bước 5–9)</span></a>
+        <a href="#sec-branches" class="flex items-center gap-2.5 p-2.5 rounded-xl border border-[#E5EEF3] hover:border-vpb-greenBrand hover:bg-vpb-mint transition-all"><span class="font-bold text-vpb-blue">06.</span><span>Bảng tổng hợp các nhánh rẽ: Dừng hồ sơ, CBQL Return &amp; CO Return</span></a>
+      </div>
+    </nav>
+
+    <!-- ===================================================================== -->
+    <!-- SECTION 1: INTERACTIVE REACT FLOW MASTER DIAGRAM -->
+    <!-- ===================================================================== -->
+    <section id="sec-flow" class="mb-12">
+      <div class="flex items-center gap-3 mb-4">
+        <span class="vpb-grad-diag text-white font-bold text-sm px-3 py-1 rounded-lg">LƯU ĐỒ TƯƠNG TÁC</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-vpb-greenBrand">Sơ Đồ Luồng Vận Hành Đầy Đủ (21 Nút &amp; Toàn Bộ Nhánh Rẽ)</h2>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-[#DCE7ED] shadow-sm overflow-hidden">
+        <!-- Legend + Filters -->
+        <div class="p-4 sm:p-5 border-b border-[#E5EEF3] bg-[#FAFCFD] space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <!-- Role Legend (exact match to original flowchart) -->
+            <div class="flex flex-wrap items-center gap-3 text-xs font-semibold">
+              <span class="flex items-center gap-1.5"><span class="w-4 h-3.5 rounded bg-white border-2 border-vpb-greenBrand inline-block"></span>Thao tác Sales</span>
+              <span class="flex items-center gap-1.5"><span class="w-4 h-3.5 rounded bg-[#E6F5EC] border-2 border-vpb-greenDark inline-block"></span>Thao tác CBQL</span>
+              <span class="flex items-center gap-1.5"><span class="w-4 h-3.5 rounded bg-[#EAF6FB] border-2 border-vpb-blue inline-block"></span>Hệ thống</span>
+              <span class="flex items-center gap-1.5"><span class="w-4 h-3.5 rounded bg-[#FFFBF2] border-2 border-vpb-amber inline-block"></span>Thao tác KH</span>
+              <span class="flex items-center gap-1.5"><span class="w-4 h-3.5 rounded-full bg-[#FFF5F5] border-2 border-[#C43E1C] inline-block"></span>Dừng hồ sơ</span>
+              <span class="flex items-center gap-1.5 text-vpb-slate"><span>◆</span> Cổng kiểm tra / Quyết định</span>
+            </div>
+          </div>
+
+          <div class="no-print flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-[#E5EEF3]">
+            <!-- Phase Filters -->
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-bold text-vpb-slate mr-1">Lọc giai đoạn:</span>
+              <button data-filter="all" class="rf-filter pill-active px-3 py-1 rounded-full text-xs font-semibold border border-[#DCE7ED]">Toàn trình</button>
+              <button data-filter="p1" class="rf-filter bg-white text-vpb-slate hover:bg-vpb-mint px-3 py-1 rounded-full text-xs font-semibold border border-[#DCE7ED]">GĐ 1: Khởi tạo &amp; R1</button>
+              <button data-filter="p2" class="rf-filter bg-white text-vpb-slate hover:bg-vpb-mint px-3 py-1 rounded-full text-xs font-semibold border border-[#DCE7ED]">GĐ 2: Chính sách &amp; R2</button>
+              <button data-filter="p3" class="rf-filter bg-white text-vpb-slate hover:bg-vpb-mint px-3 py-1 rounded-full text-xs font-semibold border border-[#DCE7ED]">GĐ 3: Hoàn thiện &amp; R3</button>
+              <button data-filter="p4" class="rf-filter bg-white text-vpb-slate hover:bg-vpb-mint px-3 py-1 rounded-full text-xs font-semibold border border-[#DCE7ED]">GĐ 4: Ký HĐ &amp; Giải ngân</button>
+            </div>
+            <!-- Role Filters -->
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="text-xs font-bold text-vpb-slate mr-1">Vai trò:</span>
+              <button data-role="sales" class="rf-role bg-white text-vpb-greenDark hover:bg-vpb-mint px-2.5 py-1 rounded-full text-xs font-semibold border border-[#C6E5D5]">Sales</button>
+              <button data-role="cbql" class="rf-role bg-white text-vpb-greenDark hover:bg-vpb-mint px-2.5 py-1 rounded-full text-xs font-semibold border border-[#C6E5D5]">CBQL</button>
+              <button data-role="sys" class="rf-role bg-white text-vpb-blue hover:bg-vpb-ice px-2.5 py-1 rounded-full text-xs font-semibold border border-[#CBE6F4]">Hệ thống</button>
+              <button data-role="kh" class="rf-role bg-white text-[#B96C09] hover:bg-[#FFFBF2] px-2.5 py-1 rounded-full text-xs font-semibold border border-[#F3D8A8]">Khách hàng</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- React Flow Canvas -->
+        <div id="rf-flow-root" class="w-full h-[640px] sm:h-[720px] bg-[#FAFCFD]"></div>
+
+        <!-- Live Node Inspector -->
+        <div class="bg-vpb-navy text-white p-5 sm:p-6 border-t border-[#DCE7ED]">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <div class="flex flex-wrap items-center gap-2.5">
+              <span id="insp-badge" class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-vpb-green text-white">Thao tác Sales</span>
+              <h3 id="insp-title" class="text-base sm:text-lg font-bold">1. Khởi tạo hồ sơ — Nhập Workform Thông tin cơ bản (1.1)</h3>
+            </div>
+            <a id="insp-jump" href="#step-1" class="no-print text-xs font-semibold px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-vpb-green text-white transition-colors">
+              Xem hướng dẫn chi tiết bước này ↓
+            </a>
+          </div>
+          <p id="insp-desc" class="text-sm text-slate-200 leading-relaxed mb-3">
+            CBBH bấm nút "Khởi tạo hồ sơ" trên Desktop (hoặc dấu + trên Mobile App), nhập Họ tên, Ngày sinh, SĐT, Quốc tịch, số CCCD còn hiệu lực (và giấy tờ khác nếu có). Ấn Lưu hoặc Tiếp tục để hệ thống chạy kiểm tra trùng hồ sơ.
+          </p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div id="insp-branch" class="bg-white/10 rounded-lg p-3 text-sky-100">
+              <strong>Nhánh tiếp theo:</strong> Sau khi ấn Tiếp tục → Hệ thống tự động chạy <em>Check trùng HS</em>.
+            </div>
+            <div id="insp-tip" class="bg-white/10 border-l-4 border-vpb-green rounded-r-lg p-3 text-emerald-100">
+              <strong>Mẹo thực chiến:</strong> Ấn Lưu trước khi ấn Tiếp tục và làm PKYC trên Mobile App ngay để OCR tự điền chuẩn xác 100%.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- PHASE 1: ĐĂNG NHẬP, KHỞI TẠO & UNIVERSAL ROUND 1 (BƯỚC 0 - 4) -->
+    <!-- ===================================================================== -->
+    <section id="phase-1" class="mb-12">
+      <div class="flex items-center gap-3 mb-5">
+        <span class="vpb-grad-diag text-white font-bold text-sm px-3 py-1 rounded-lg">GIAI ĐOẠN 1</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-vpb-greenBrand">Đăng Nhập, Khởi Tạo Hồ Sơ &amp; Universal Round 1 (Bước 0–4)</h2>
+      </div>
+
+      <div class="space-y-4">
+        <!-- Step 0: Đăng nhập -->
+        <article id="step-0" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">0. Đăng nhập hệ thống JarvisX (JV Sales IL)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales / CBQL</span>
+          </div>
+          <ul class="text-sm space-y-1.5 list-disc pl-5 text-vpb-ink">
+            <li><strong>Desktop:</strong> Truy cập <a href="https://tinchapcanhan.vpbank.com.vn/cms/auth/login" target="_blank" class="text-vpb-blue underline font-semibold" rel="noopener noreferrer">tinchapcanhan.vpbank.com.vn/cms/auth/login</a> (hoặc trang chủ Sale Portal).</li>
+            <li><strong>Mobile App:</strong> Tải ứng dụng <strong>JarvisX / Jarvis Sales</strong> từ App Store (iOS) hoặc Google Play (Android).</li>
+            <li><strong>Tài khoản:</strong> Đăng nhập bằng user và mật khẩu VPBank (trên Mobile App nhập tên user <em>không gồm đuôi <code>@vpbank.com.vn</code></em>; nếu bị khóa do lâu ngày không dùng → liên hệ ITSM để active lại; chưa có user → gửi BDM Vùng khởi tạo).</li>
+          </ul>
+        </article>
+
+        <!-- Step 1: WF 1.1 -->
+        <article id="step-1" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">1. Khởi tạo hồ sơ — Nhập Workform Thông tin cơ bản (1.1)</h3>
+            <div class="flex gap-2">
+              <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-vpb-navy text-xs font-bold">Dạng: Lead • Queue: Khởi tạo</span>
+            </div>
+          </div>
+          <ul class="text-sm space-y-1.5 list-disc pl-5 text-vpb-ink mb-3">
+            <li>Bấm nút <strong>"Khởi tạo hồ sơ"</strong> (góc trên bên phải Desktop) hoặc dấu <strong>(+)</strong> (thanh điều hướng dưới Mobile App).</li>
+            <li>Nhập đầy đủ các trường: <strong>Họ &amp; tên, Ngày sinh, Số điện thoại, Quốc tịch, Số CCCD còn hiệu lực</strong>, và Số CMND/CCCD cũ hoặc Hộ chiếu (bấm <em>+ Thêm giấy tờ khác</em> nếu có).</li>
+            <li>Bấm <strong>Lưu</strong> (hồ sơ nằm tại sub-queue <em>Khởi tạo → Đã lưu</em>) hoặc bấm <strong>Tiếp tục</strong> để hệ thống chạy kiểm tra trùng.</li>
+          </ul>
+          <div class="note-box">
+            <strong>Mẹo vàng cho CBBH mới:</strong> Nếu đang gặp KH trực tiếp, hãy ấn <strong>Lưu</strong> (chưa ấn Tiếp tục) rồi mở Mobile App quét <strong>PKYC (Mốc 1)</strong> ngay. Kết quả OCR sẽ tự động thay thế Họ tên, Ngày sinh, CCCD và điền sẵn địa chỉ vào WF 1.2 — loại bỏ hoàn toàn rủi ro gõ sai bị hủy hồ sơ!
+          </div>
+        </article>
+
+        <!-- Gate 1 & Gate 2: Check trung & Fraud -->
+        <article id="step-check1" class="step-card border-l-[6px] border-l-vpb-blue">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">◆ Cổng Hệ Thống: Check trùng HS &amp; Check Fraud / Multicif</h3>
+            <div class="flex gap-2">
+              <span class="px-2.5 py-0.5 rounded-full bg-vpb-ice text-vpb-blue text-xs font-bold">Hệ thống tự động</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-slate-100 text-vpb-navy text-xs font-bold">Sub-queue: Precheck Jarvis</span>
+            </div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
+            <div class="p-3.5 rounded-xl bg-[#FAFCFD] border border-[#DCE7ED]">
+              <strong class="text-vpb-blue block mb-1">1. Hệ thống check trùng HS:</strong>
+              • <strong>Trùng mọi loại sản phẩm CC/UPL/OD</strong> → Chuyển thẳng <strong>Dừng hồ sơ</strong>.<br>
+              • <strong>Có ít nhất 1 loại sản phẩm không trùng</strong> → Đi tiếp xuống bước Check Fraud/Multicif.
+            </div>
+            <div class="p-3.5 rounded-xl bg-[#FAFCFD] border border-[#DCE7ED]">
+              <strong class="text-vpb-blue block mb-1">2. Hệ thống check Fraud / Multicif:</strong>
+              • <strong>Vi phạm</strong> → Chuyển thẳng <strong>Dừng hồ sơ</strong> (Sub-queue: <em>Đã hủy/Từ chối</em>).<br>
+              • <strong>Không vi phạm</strong> → Mở khóa sang Bước 2 (Workform 1.2).
+            </div>
+          </div>
+        </article>
+
+        <!-- Step 2: WF 1.2 -->
+        <article id="step-2" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">2. Nhập tiếp Workform Thông tin cơ bản (1.2) &amp; Chọn Sản Phẩm</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • Lead</span>
+          </div>
+          <ul class="text-sm space-y-1.5 list-disc pl-5 text-vpb-ink mb-3">
+            <li>Nhập Ngày cấp, Ngày hết hạn, Nơi cấp CCCD, Email, Địa chỉ thường trú &amp; Địa chỉ hiện tại.</li>
+            <li><strong>Chọn TẤT CẢ các sản phẩm KH muốn đăng ký:</strong> Thẻ tín dụng (CC), Vay tín chấp (UPL), Thấu chi (OD).</li>
+            <li><strong>Kiểm tra sản phẩm bán kèm:</strong> <strong>TKTT</strong> (bắt buộc cho KH UPL/OD chưa có TKTT; tùy chọn cho KH CC) và <strong>VPBank NEO</strong> (bắt buộc cho MỌI KH chưa có NEO).</li>
+            <li>Chọn <strong>Hình thức xác nhận ý chí đăng ký</strong> (Bản cứng hoặc Online qua Website KH) → Bấm <strong>Tiếp tục</strong> để nộp hồ sơ lên Universal (LOS Round 1).</li>
+          </ul>
+        </article>
+
+        <!-- Step 3: Consent KH -->
+        <article id="step-3" class="step-card border-l-[6px] border-l-vpb-amber">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">3. Thu thập Xác nhận chia sẻ dữ liệu cá nhân &amp; Xác nhận nộp HS từ KH</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-[#FFFBF2] text-[#B96C09] border border-[#F3D8A8] text-xs font-bold">Thao tác Khách hàng • 100% Bắt buộc</span>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm mb-3">
+            <div class="p-3.5 rounded-xl bg-[#F4FBF7] border border-[#C6E5D5]">
+              <strong class="text-vpb-greenDark block mb-1">Cách 1: Xác nhận Online (Website KH)</strong>
+              Hệ thống tự gửi tin nhắn Zalo kèm link tới KH → KH vào xác nhận bằng OTP. (Nếu KH không dùng Zalo/lỗi gửi, CBBH gửi link <a href="https://tinchapcanhan.vpbank.com.vn/theo-doi-ho-so/login" target="_blank" class="text-vpb-blue underline font-semibold" rel="noopener noreferrer">Customer Portal</a> để KH đăng nhập bằng SĐT + CCCD).
+            </div>
+            <div class="p-3.5 rounded-xl bg-[#F5FAFD] border border-[#CBE6F4]">
+              <strong class="text-vpb-blue block mb-1">Cách 2: Xác nhận Bản cứng</strong>
+              Chỉ áp dụng khi CBBH đã gặp trực tiếp &amp; KYC trực tiếp trước khi hoàn thiện WF 1.2. KH ký tươi → Chụp ảnh → Upload vào thư mục <em>Chấp thuận chia sẻ dữ liệu cá nhân</em> trên Jarvis.
+            </div>
+          </div>
+        </article>
+
+        <!-- Step 4: LOS R1 -->
+        <article id="step-4" class="step-card border-l-[6px] border-l-vpb-blue">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">4. ◆ LOS kiểm tra Round 1 (Universal Round 1)</h3>
+            <div class="flex gap-2">
+              <span class="px-2.5 py-0.5 rounded-full bg-vpb-ice text-vpb-blue text-xs font-bold">Hệ thống IL LOS • TAT ~10–20 giây</span>
+              <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Tách Lead → App</span>
+            </div>
+          </div>
+          <p class="text-sm mb-2">Kiểm tra các rules lịch sử tín dụng, nợ xấu (CIC). Sau khi KH hoàn tất Bước 3, hồ sơ tự động đẩy lên Round 1. Trên Desktop nhấn <strong>F5</strong> để mở Pop-up danh sách App tách ra từ Lead; trên Mobile vào <em>Quản lý hồ sơ → Tab Kiểm tra R1</em>.</p>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+            <div class="p-3 rounded-lg bg-[#FFF5F5] border border-[#F5C6CB] text-[#C43E1C]"><strong>Vi phạm (tất cả SP):</strong> Chuyển về <strong>Dừng hồ sơ</strong> (LOS Cancel/Reject).</div>
+            <div class="p-3 rounded-lg bg-[#F4FBF7] border border-[#C6E5D5] text-vpb-greenDark"><strong>Đạt R1 &amp; Có HM PDT:</strong> Rẽ lên <strong>Bước 5</strong> (Thông báo Hạn mức Phê duyệt trước).</div>
+            <div class="p-3 rounded-lg bg-[#F5FAFD] border border-[#CBE6F4] text-vpb-blue"><strong>Đạt R1 &amp; Ko có HM PDT:</strong> Đi thẳng tới <strong>Bước 6</strong> (Nhập WF 2.1).</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- PHASE 2: HẠN MỨC PDT, CHÍNH SÁCH & ROUND 2 (BƯỚC 5 - 9) -->
+    <!-- ===================================================================== -->
+    <section id="phase-2" class="mb-12">
+      <div class="flex items-center gap-3 mb-5">
+        <span class="vpb-grad-diag text-white font-bold text-sm px-3 py-1 rounded-lg">GIAI ĐOẠN 2</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-vpb-greenBrand">Hạn Mức Phê Duyệt Trước, Chọn Chính Sách &amp; LOS Round 2 (Bước 5–9)</h2>
+      </div>
+      <p class="text-sm text-vpb-slate mb-4">Từ giai đoạn này trở đi, mọi thao tác đều thực hiện riêng lẻ theo từng <strong>App ID</strong> (từng loại sản phẩm CC / UPL / OD) tại Queue <em>Kiểm tra lịch sử tín dụng → Chọn chính sách</em>.</p>
+
+      <div class="space-y-4">
+        <article id="step-5" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">5. Thông báo Hạn mức Phê duyệt trước (PDT / PA)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • App</span>
+          </div>
+          <p class="text-sm text-vpb-ink">Hệ thống hiển thị hạn mức dự kiến, Promotion code và thời hạn đề nghị của chương trình PDT nếu KH đủ điều kiện. <em>Lưu ý:</em> Việc chọn hay không chọn PDT tại đây chỉ là ghi nhận nhu cầu bước đầu — tại Bước 7 CBBH vẫn có thể chọn lại mọi chính sách thỏa mãn.</p>
+        </article>
+
+        <article id="step-6" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">6. Nhập Workform Công việc &amp; Tài chính (2.1)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • App</span>
+          </div>
+          <p class="text-sm text-vpb-ink mb-2">Nhập đầy đủ thông tin việc làm (Full-time / Kinh doanh...), Tên công ty, Mã số thuế, Địa chỉ công ty, Loại hợp đồng, Hình thức nhận lương, Thu nhập hàng tháng, Tình trạng hôn nhân &amp; thông tin vợ/chồng (nếu đã kết hôn).</p>
+          <div class="note-box"><strong>Lưu ý hiển thị chính sách:</strong> Nếu trình hồ sơ theo chính sách cho Chủ DN / Chủ HKD (Upper HHB, Tax...), bắt buộc nhập loại công việc là <strong>Kinh doanh</strong>.</div>
+        </article>
+
+        <article id="step-7" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">7. Chọn Chính sách bán</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • App</span>
+          </div>
+          <ul class="text-sm list-disc pl-5 space-y-1 text-vpb-ink">
+            <li><strong>KH có hạn mức PDT còn hiệu lực:</strong> Danh sách hiển thị cả Chương trình PDT (PA — được highlight nếu đã chọn ở Bước 5) và các Chương trình thường (Non-PA) thỏa mãn.</li>
+            <li><strong>KH không có PDT hoặc đã hết hiệu lực:</strong> Danh sách hiển thị các Chương trình thường (Non-PA) thỏa mãn.</li>
+          </ul>
+        </article>
+
+        <article id="step-8" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">8. Nhập Workform Công việc theo Chính sách (2.2) → Nộp Round 2</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • Khóa Chính sách</span>
+          </div>
+          <p class="text-sm text-vpb-ink mb-2">Nhập các trường đặc thù theo chính sách đã chọn (Promotion code, Hạn mức đề nghị, Loại hình công ty, Thời gian công tác, BHYT...). Có thể bấm vào thẻ Chính sách ở đầu màn hình để đổi lại nếu cần, sau đó bấm <strong>Tiếp tục / Nộp hồ sơ</strong> lên LOS Round 2.</p>
+          <div class="alert-box"><strong>Cảnh báo khóa cứng:</strong> Hồ sơ sau khi đã nộp lên Round 2 <strong>KHÔNG THỂ thay đổi Chính sách</strong>! (Nếu muốn đổi phải Hủy / Sao chép khách hàng làm lại từ đầu).</div>
+        </article>
+
+        <article id="step-9" class="step-card border-l-[6px] border-l-vpb-blue">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">9. ◆ LOS kiểm tra Round 2 (Tính hạn mức)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-ice text-vpb-blue text-xs font-bold">Hệ thống IL LOS • TAT ~20 giây (&lt; 2 phút)</span>
+          </div>
+          <p class="text-sm text-vpb-ink">Hệ thống tự động chấm điểm và tính toán hạn mức tín dụng đề xuất cho App. <strong>Vi phạm</strong> → chuyển về <strong>Dừng hồ sơ</strong>. <strong>Đạt Round 2 &amp; KH đồng ý Hạn mức</strong> → chuyển sang Queue <em>Thẩm định hạn mức → Hoàn thiện hồ sơ</em> (Bước 10).</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- PHASE 3: HOÀN THIỆN HỒ SƠ, CBQL DUYỆT & ROUND 3 (BƯỚC 10 - 12) -->
+    <!-- ===================================================================== -->
+    <section id="phase-3" class="mb-12">
+      <div class="flex items-center gap-3 mb-5">
+        <span class="vpb-grad-diag text-white font-bold text-sm px-3 py-1 rounded-lg">GIAI ĐOẠN 3</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-vpb-greenBrand">Hoàn Thiện Hồ Sơ, CBQL Duyệt &amp; LOS Round 3 (Bước 10–12)</h2>
+      </div>
+
+      <div class="space-y-4">
+        <article id="step-10-1" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">10.1. Nhập Workform Hạn mức &amp; Sản phẩm (3.1) — Chọn Thẻ</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • App</span>
+          </div>
+          <ol class="text-sm list-decimal pl-5 space-y-1.5 text-vpb-ink">
+            <li><strong>Chọn lại Hạn mức đề nghị:</strong> Nằm trong khoảng từ Hạn mức tối thiểu của Chính sách đến Hạn mức đã được phê duyệt ở Round 2.</li>
+            <li><strong>Chọn dòng thẻ:</strong> Hệ thống lọc sẵn <strong>2 thẻ phù hợp nhất</strong>; bấm <em>"Danh sách thẻ"</em> nếu muốn xem toàn bộ các thẻ thỏa điều kiện.</li>
+            <li><strong>Chọn dịch vụ bổ sung:</strong> Chọn 1 loại thẻ cụ thể, tích đăng ký <strong>Thẻ ảo (phi vật lý)</strong> và <strong>Thiết kế thẻ</strong> (nếu có).</li>
+          </ol>
+        </article>
+
+        <article id="step-10-2" class="step-card border-l-[6px] border-l-vpb-greenBrand">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">10.2. Nhập Workform Thông tin bổ sung (3.2), Chứng từ &amp; PKYC → Nộp CBQL</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-mintSoft text-vpb-greenDark text-xs font-bold">Thao tác Sales • Trước khi lên CBQL</span>
+          </div>
+          <ul class="text-sm list-disc pl-5 space-y-1.5 text-vpb-ink mb-3">
+            <li>Hoàn thiện các trường bổ sung. Nếu cần đổi thẻ, bấm biểu tượng chỉnh sửa cạnh tên thẻ ở đầu màn hình (<strong>sau khi ấn Tiếp tục tại WF 3.2 không thể sửa thông tin thẻ</strong>).</li>
+            <li><strong>Đảm bảo đủ 2 điều kiện trước khi bấm "Nộp hồ sơ" lên CBQL:</strong>
+              <ul class="list-circle pl-5 mt-1 space-y-1">
+                <li>Upload đầy đủ chứng từ theo Chính sách (nếu upload file <code>.zip</code> mà không thấy file → đổi bộ lọc cửa sổ chọn file sang <strong>All Files</strong>).</li>
+                <li>Hoàn tất <strong>Physical KYC</strong> trên Jarvis Mobile App gồm 3 cụm: (1) OCR &amp; Liveness (cụm liền), (2) Selfie Sales &amp; KH (tách rời), (3) NFC (chưa STH) hoặc FaceAuthentication (đã STH với VPBank).</li>
+              </ul>
+            </li>
+          </ul>
+          <div class="alert-box"><strong>Lưu ý PKYC Mốc 3:</strong> Nếu đến bước này mới làm PKYC, Họ tên, Ngày sinh, ID chính đã nhập <strong>phải khớp 100% với OCR</strong> — lệch dù 1 ký tự hệ thống sẽ tự động HỦY HỒ SƠ!</div>
+        </article>
+
+        <article id="step-11" class="step-card border-l-[6px] border-l-vpb-greenDark">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">11. ◆ CBQL duyệt hồ sơ</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-[#E6F5EC] text-vpb-greenDark text-xs font-bold">Thao tác CBQL • Queue: CBQL duyệt</span>
+          </div>
+          <ul class="text-sm list-disc pl-5 space-y-1.5 text-vpb-ink mb-3">
+            <li><strong>Phân quyền duyệt:</strong> UPL/OD ≤ 100 triệu → <strong>Sales Manager (TPKD)</strong>; UPL/OD &gt; 100 triệu → <strong>Branch Admin (GĐTT/GĐCN)</strong>; Thẻ tín dụng CC → TPKD (cập nhật T4.2026: cả TPKD &amp; GĐCN đều có thể duyệt). Tích ô <em>"Hồ sơ cần duyệt"</em> để lọc đúng thẩm quyền.</li>
+            <li><strong>3 nút thao tác:</strong>
+              (1) <strong>Nộp Hồ sơ lên LOS</strong> (Kiểm tra đầy đủ → đẩy lên Bước 12 LOS Round 3);
+              (2) <strong>Yêu cầu bổ sung (CBQL return)</strong> → trả ngược hồ sơ về Bước 10 (WF 3.1/3.2) để CBBH sửa hoặc thêm chứng từ;
+              (3) <strong>Hủy hồ sơ</strong> → Dừng hồ sơ.
+            </li>
+          </ul>
+        </article>
+
+        <article id="step-12" class="step-card border-l-[6px] border-l-vpb-blue">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">12. ◆ LOS kiểm tra Round 3 (Thẩm định / Data Check)</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-ice text-vpb-blue text-xs font-bold">Hệ thống + Chuyên viên CO • Queue: Phê duyệt</span>
+          </div>
+          <p class="text-sm text-vpb-ink mb-3">Đây là vòng thẩm định cuối có con người (Chuyên viên/Chuyên gia Thẩm định Data Check). CBBH theo dõi tiến độ &amp; ghi chú CO tại tính năng <strong>Trạng thái trên LOS</strong> và <strong>Lịch sử</strong> (ĐVKD không truy cập trực tiếp IL LOS).</p>
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+            <div class="p-3 rounded-lg bg-[#F4FBF7] border border-[#C6E5D5]"><strong>• Approve (Đạt Round 3):</strong> Chuyển sang Bước 13.1 &amp; 13.2 (Xác nhận sau phê duyệt).</div>
+            <div class="p-3 rounded-lg bg-[#FFF5F5] border border-[#F5C6CB] text-[#C43E1C]"><strong>• Vi phạm / Từ chối:</strong> Chuyển về <strong>Dừng hồ sơ</strong> (LOS Cancel/Reject).</div>
+            <div class="p-3 rounded-lg bg-[#FFFBF2] border border-[#F3D8A8]"><strong>• CO return (Yêu cầu bổ sung):</strong> CBBH <em>không được sửa thông tin</em>, chỉ upload chứng từ bổ sung theo ghi chú CO rồi bấm <em>Nộp hồ sơ</em> → <strong>Lên thẳng LOS</strong> (không qua lại CBQL).</div>
+            <div class="p-3 rounded-lg bg-[#FFFBF2] border border-[#F3D8A8]"><strong>• CO return (Cần cập nhật CIF):</strong> Mời KH ra quầy cập nhật CIF xong bấm <em>Cập nhật CIF</em> → <strong>Lên thẳng LOS</strong>.</div>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- PHASE 4: XÁC NHẬN SONG SONG & GIẢI NGÂN TỰ ĐỘNG (BƯỚC 13 - 15) -->
+    <!-- ===================================================================== -->
+    <section id="phase-4" class="mb-12">
+      <div class="flex items-center gap-3 mb-5">
+        <span class="vpb-grad-diag text-white font-bold text-sm px-3 py-1 rounded-lg">GIAI ĐOẠN 4</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-vpb-greenBrand">Xác Nhận Sau Phê Duyệt &amp; Sinh Thẻ / Giải Ngân Tự Động (Bước 13–15)</h2>
+      </div>
+
+      <div class="space-y-4">
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <article id="step-13-1" class="step-card border-l-[6px] border-l-vpb-greenDark">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 class="text-base font-bold text-vpb-navy">13.1. CBQL xác nhận hồ sơ</h3>
+              <span class="px-2.5 py-0.5 rounded-full bg-[#E6F5EC] text-vpb-greenDark text-xs font-bold">Thao tác CBQL</span>
+            </div>
+            <ul class="text-sm list-disc pl-5 space-y-1.5 text-vpb-ink">
+              <li><strong>Bắt buộc 100% hồ sơ:</strong> Khác RLOS cũ, trên JarvisX <strong>cả CC, UPL và OD</strong> đều cần CBQL xác nhận sau phê duyệt.</li>
+              <li><strong>Cấp nào duyệt ở Bước 11 → Chính cấp đó xác nhận ở Bước 13.1</strong> (tích lọc <em>"Hồ sơ cần xác nhận"</em>).</li>
+            </ul>
+          </article>
+
+          <article id="step-13-2" class="step-card border-l-[6px] border-l-vpb-amber">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 class="text-base font-bold text-vpb-navy">13.2. KH xác nhận Hợp đồng điện tử</h3>
+              <span class="px-2.5 py-0.5 rounded-full bg-[#FFFBF2] text-[#B96C09] border border-[#F3D8A8] text-xs font-bold">Thao tác KH • Song song</span>
+            </div>
+            <ul class="text-sm list-disc pl-5 space-y-1.5 text-vpb-ink">
+              <li>Thực hiện độc lập (trước, đồng thời hoặc sau 13.1). Hệ thống gửi link Zalo hoặc CBBH gửi link Customer Portal.</li>
+              <li><strong>100% ký HĐ điện tử bằng OTP</strong>; KH được phép <strong>đổi địa chỉ nhận thẻ</strong> và <strong>tự chọn lại thẻ nếu bị downgrade</strong> hạn mức ở Round 3.</li>
+            </ul>
+          </article>
+        </div>
+
+        <article id="step-14" class="step-card border-l-[6px] border-l-vpb-blue">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-lg font-bold text-vpb-navy">14. ◆ Check điều kiện giải ngân</h3>
+            <span class="px-2.5 py-0.5 rounded-full bg-vpb-ice text-vpb-blue text-xs font-bold">Hệ thống tự động • Queue: Giải ngân/Phát hành thẻ</span>
+          </div>
+          <p class="text-sm text-vpb-ink">Ngay khi hội đủ <strong>cả 13.1 và 13.2</strong>, Jarvis tự động kiểm tra điều kiện trước giải ngân. Nếu vi phạm (ví dụ: <strong>vướng chế tài kiểm soát sau vay KSSV</strong>, hồ sơ đã đóng trên LOS...) → rẽ sang <strong>Dừng hồ sơ</strong>. Nếu <strong>Đạt</strong> → chạy Bước 15.</p>
+        </article>
+
+        <article id="step-15" class="vpb-grad-diag text-white rounded-2xl p-6 shadow-md" style="scroll-margin-top:84px;">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 class="text-xl font-bold">15. Sinh thẻ tức thì / Giải ngân tự động (TAT ~5–10 giây)</h3>
+            <span class="px-3 py-1 rounded-full bg-white/20 text-white text-xs font-bold">100% Tự động • Onboard/Disb</span>
+          </div>
+          <p class="text-sm opacity-95">
+            Hệ thống Jarvis gọi lên IL LOS để tự động <strong>Mở CIF / Mở Tài khoản thanh toán / Mở VPBank NEO / Sinh thẻ / Giải ngân UPL</strong>. Ngay tại điểm bán, CBBH hướng dẫn KH đăng nhập <strong>VPBank NEO</strong>, kích hoạt thẻ ảo và theo dõi vận đơn giao thẻ vật lý tại mục <em>Sau phát hành thẻ</em>!
+          </p>
+        </article>
+      </div>
+    </section>
+
+    <!-- ===================================================================== -->
+    <!-- SECTION 6: TỔNG HỢP NHÁNH RẼ DỪNG / RETURN -->
+    <!-- ===================================================================== -->
+    <section id="sec-branches" class="mb-10">
+      <div class="flex items-center gap-3 mb-4">
+        <span class="vpb-grad-diag text-white font-bold text-sm px-3 py-1 rounded-lg">TỔNG HỢP NHÁNH RẼ</span>
+        <h2 class="text-2xl sm:text-3xl font-bold text-vpb-greenBrand">Xử Lý Nhánh Dừng Hồ Sơ, CBQL Return &amp; CO Return</h2>
+      </div>
+      <div class="bg-white rounded-2xl border border-[#DCE7ED] shadow-sm overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs sm:text-sm text-left border-collapse">
+            <thead>
+              <tr class="vpb-grad-table text-white">
+                <th class="py-3 px-4 font-semibold w-[22%]">Loại nhánh rẽ</th>
+                <th class="py-3 px-4 font-semibold w-[26%]">Phát sinh tại bước</th>
+                <th class="py-3 px-4 font-semibold w-[52%]">Hành động cần làm của CBBH</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-[#E5EEF3]">
+              <tr class="bg-[#FFF5F5]">
+                <td class="py-3 px-4 font-bold text-[#C43E1C]">Dừng hồ sơ (5 điểm)</td>
+                <td class="py-3 px-4">Check trùng (trùng mọi SP), Check Fraud/Multicif, LOS R1, LOS R2, LOS R3, Check ĐK giải ngân</td>
+                <td class="py-3 px-4">Mở mục <strong>Kết quả hệ thống</strong> để đọc ngay lý do từ chối/hủy &amp; hướng dẫn ứng xử real-time. Nếu cần sửa thông tin mở hồ sơ mới mà đã PKYC &lt; 30 ngày → dùng <strong>Sao chép khách hàng</strong> (không sửa WF 1.1/1.2 để giữ PKYC).</td>
+              </tr>
+              <tr class="bg-[#FFFBF2]">
+                <td class="py-3 px-4 font-bold text-[#B96C09]">CBQL return</td>
+                <td class="py-3 px-4">Bước 11 (CBQL duyệt) → quay về Bước 10 (WF 3.1 / 3.2)</td>
+                <td class="py-3 px-4">Vào sub-queue <em>CBQL duyệt → Cần bổ sung</em>, sửa lại thông tin tại WF 3.1 / 3.2 hoặc bổ sung chứng từ theo yêu cầu CBQL rồi bấm <strong>Nộp hồ sơ</strong> lên CBQL duyệt lại.</td>
+              </tr>
+              <tr class="bg-white">
+                <td class="py-3 px-4 font-bold text-vpb-blue">CO return (Bổ sung / CIF)</td>
+                <td class="py-3 px-4">Bước 12 (LOS Round 3) → quay về CBBH</td>
+                <td class="py-3 px-4">Đọc ghi chú CO ở mục <em>Trạng thái trên LOS / Lịch sử</em>. Không sửa thông tin hồ sơ; chỉ upload thêm chứng từ (hoặc mời KH ra quầy cập nhật CIF) rồi bấm <strong>Nộp hồ sơ / Cập nhật CIF</strong> → <strong>đi thẳng lên LOS</strong>, không qua lại CBQL.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- FOOTER -->
+    <footer class="vpb-grad-diag text-white rounded-2xl p-6 text-center shadow-sm">
+      <div class="font-bold text-base">VPBank Retail Banking — Lưu Đồ Chi Tiết Luồng Đăng Ký &amp; Phê Duyệt JarvisX</div>
+      <div class="text-xs opacity-90 mt-1">Thiết kế chuẩn VPBank Brand Color &amp; Modern Editorial UI • Tích hợp Interactive React Flow &amp; Hướng dẫn thực chiến từng bước</div>
+    </footer>
+  </div>
+
+  <!-- KaTeX & Download Utility -->
+  <script>
+    document.addEventListener("DOMContentLoaded", function () {
+      if (typeof renderMathInElement === "function") {
+        renderMathInElement(document.body, {
+          delimiters: [
+            { left: "$$", right: "$$", display: true },
+            { left: "$", right: "$", display: false }
+          ],
+          throwOnError: false
+        });
+      }
+    });
+
+    function downloadHTML() {
+      const clone = document.documentElement.cloneNode(true);
+      const rfMount = clone.querySelector("#rf-flow-root");
+      if (rfMount) rfMount.innerHTML = "";
+      const htmlString = "<!DOCTYPE html>\n" + clone.outerHTML;
+      const blob = new Blob([htmlString], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "Luu_Do_Quy_Trinh_JarvisX_Chi_Tiet_VPBank.html";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+  </script>
+
+  <!-- Interactive React Flow Module (Exact 21-node topology of image_019b38.png) -->
+  <script type="module">
+    import React, { useState, useCallback, useEffect } from "https://esm.sh/react@18.2.0";
+    import { createRoot } from "https://esm.sh/react-dom@18.2.0/client";
+    import ReactFlow, {
+      Background,
+      Controls,
+      MiniMap,
+      MarkerType,
+    } from "https://esm.sh/reactflow@11.11.4?deps=react@18.2.0,react-dom@18.2.0";
+
+    const e = React.createElement;
+
+    const ROLE_META = {
+      sales: { bg: "#FFFFFF", border: "#00A651", badge: "Thao tác Sales", badgeBg: "#00A651" },
+      cbql:  { bg: "#E6F5EC", border: "#007A3B", badge: "Thao tác CBQL", badgeBg: "#007A3B" },
+      sys:   { bg: "#EAF6FB", border: "#015DAA", badge: "Hệ thống", badgeBg: "#015DAA" },
+      kh:    { bg: "#FFFBF2", border: "#E08A1E", badge: "Thao tác KH", badgeBg: "#E08A1E" },
+      stop:  { bg: "#FFF5F5", border: "#C43E1C", badge: "Kết thúc / Dừng", badgeBg: "#C43E1C" },
+    };
+
+    const NODES_DATA = [
+      {
+        id: "login", phase: "p1", role: "sales", pill: true, x: 20, y: 20, jump: "#step-0",
+        label: "Đăng nhập", sub: "Web / Mobile App",
+        title: "0. Đăng nhập hệ thống JarvisX",
+        desc: "Truy cập Web Desktop (tinchapcanhan.vpbank.com.vn/cms/auth/login) hoặc ứng dụng JarvisX trên điện thoại bằng tài khoản VPBank.",
+        branch: "Đi tới Bước 1: Khởi tạo hồ sơ (Workform 1.1).",
+        tip: "Trên Mobile App nhập tên user KHÔNG gồm đuôi @vpbank.com.vn."
+      },
+      {
+        id: "stop", phase: "all", role: "stop", circle: true, x: 20, y: 225, jump: "#sec-branches",
+        label: "Dừng hồ sơ", sub: "Cancel / Reject",
+        title: "Dừng hồ sơ (Cancel / Reject)",
+        desc: "Điểm dừng khi hồ sơ trùng mọi loại sản phẩm, vi phạm Fraud/Multicif, không đạt LOS R1/R2/R3 hoặc vướng chế tài KSSV trước giải ngân.",
+        branch: "Mở 'Kết quả hệ thống' để xem lý do từ chối & hướng dẫn ứng xử.",
+        tip: "Nếu cần tạo lại hồ sơ cho cùng KH đã PKYC < 30 ngày, dùng tính năng Sao chép khách hàng."
+      },
+      {
+        id: "s1", phase: "p1", role: "sales", x: 250, y: 12, jump: "#step-1",
+        label: "1. Khởi tạo hồ sơ", sub: "Nhập WF Thông tin cơ bản (1.1)",
+        title: "1. Khởi tạo hồ sơ — Nhập Workform Thông tin cơ bản (1.1)",
+        desc: "Nhập Họ tên, Ngày sinh, SĐT, Quốc tịch, CCCD hiệu lực. Bấm Lưu (để ở Đã lưu) hoặc Tiếp tục (chạy check trùng).",
+        branch: "Sau khi ấn Tiếp tục → Hệ thống check trùng HS.",
+        tip: "Bấm Lưu rồi quét PKYC trên Mobile App (Mốc 1) để OCR tự điền chuẩn 100%, tránh lỗi gõ sai."
+      },
+      {
+        id: "chk_dup", phase: "p1", role: "sys", gate: true, x: 250, y: 118, jump: "#step-check1",
+        label: "◆ Hệ thống check trùng HS", sub: "Kiểm tra CC / UPL / OD",
+        title: "Cổng kiểm tra: Hệ thống check trùng hồ sơ",
+        desc: "Đối chiếu CCCD/SĐT khách hàng trên hệ thống xem có đang trùng sản phẩm đăng ký hay không.",
+        branch: "Trùng mọi SP → Dừng hồ sơ | Có ít nhất 1 SP không trùng → Check Fraud/Multicif.",
+        tip: "Xem chi tiết lịch sử trùng trong mục 'Kết quả hệ thống'."
+      },
+      {
+        id: "chk_fraud", phase: "p1", role: "sys", gate: true, x: 250, y: 224, jump: "#step-check1",
+        label: "◆ Check fraud / multicif", sub: "Kiểm tra gian lận",
+        title: "Cổng kiểm tra: Hệ thống check Fraud / Multicif",
+        desc: "Kiểm tra tự động các quy tắc phòng chống gian lận và trùng mã khách hàng (Multicif).",
+        branch: "Vi phạm → Dừng hồ sơ | Không vi phạm → Bước 2 (Nhập WF 1.2).",
+        tip: "Đọc kỹ cảnh báo hiển thị ngay trên màn hình để xử lý."
+      },
+      {
+        id: "s2", phase: "p1", role: "sales", x: 250, y: 330, jump: "#step-2",
+        label: "2. Nhập tiếp WF 1.2", sub: "Địa chỉ & Chọn tất cả SP",
+        title: "2. Nhập tiếp Workform Thông tin cơ bản (1.2)",
+        desc: "Nhập địa chỉ, ngày cấp CCCD, chọn TẤT CẢ sản phẩm KH muốn (CC/UPL/OD) kèm TKTT & VPBank NEO, chọn hình thức xác nhận đăng ký.",
+        branch: "Ấn Tiếp tục → Nộp hồ sơ lên Universal (LOS Round 1) & chờ Bước 3.",
+        tip: "TKTT bắt buộc cho UPL/OD chưa có TKTT; VPBank NEO bắt buộc cho mọi KH chưa có NEO."
+      },
+      {
+        id: "s3", phase: "p1", role: "kh", x: 250, y: 436, jump: "#step-3",
+        label: "3. KH Xác nhận nộp HS", sub: "Chia sẻ dữ liệu & Ý chí (OTP/Giấy)",
+        title: "3. Thu thập Xác nhận chia sẻ dữ liệu cá nhân & Xác nhận nộp HS",
+        desc: "100% hồ sơ phải được KH xác nhận qua Website KH (OTP qua link Zalo/Portal) hoặc chụp ảnh bản cứng ký tươi upload lên Jarvis.",
+        branch: "Hoàn tất xác nhận → Hệ thống tự động đẩy sang Bước 4 (LOS Round 1).",
+        tip: "Lỗi Zalo? Gửi ngay link Customer Portal: tinchapcanhan.vpbank.com.vn/theo-doi-ho-so/login."
+      },
+      {
+        id: "s4", phase: "p1", role: "sys", gate: true, x: 250, y: 542, jump: "#step-4",
+        label: "◆ 4. LOS kiểm tra Round 1", sub: "TAT ~10–20s • Tách Lead → App",
+        title: "4. LOS kiểm tra Round 1 (Universal Round 1)",
+        desc: "Kiểm tra lịch sử tín dụng, nợ xấu. Đạt ít nhất 1 SP → tách Lead thành từng App riêng theo sản phẩm.",
+        branch: "Vi phạm → Dừng | Đạt & có PDT → Bước 5 | Đạt & ko có PDT → Bước 6.",
+        tip: "Desktop nhấn F5 để thấy pop-up các App; Mobile vào tab Kiểm tra R1."
+      },
+      {
+        id: "s5", phase: "p2", role: "sales", x: 540, y: 12, jump: "#step-5",
+        label: "5. Thông báo HM PDT", sub: "Hạn mức Phê duyệt trước",
+        title: "5. Thông báo Hạn mức Phê duyệt trước (PDT / PA)",
+        desc: "Hiển thị hạn mức dự kiến & Promotion code nếu KH thuộc danh sách phê duyệt trước.",
+        branch: "Tiếp tục sang Bước 6 (Nhập WF 2.1).",
+        tip: "Chọn hay bỏ qua PDT ở đây chỉ là ghi nhận ban đầu; vẫn đổi được ở Bước 7."
+      },
+      {
+        id: "s6", phase: "p2", role: "sales", x: 540, y: 132, jump: "#step-6",
+        label: "6. Nhập WF 2.1", sub: "Công việc & Tài chính",
+        title: "6. Nhập Workform Công việc & Tài chính (2.1)",
+        desc: "Nhập nghề nghiệp, công ty, MST, hợp đồng, thu nhập, hình thức nhận lương và tình trạng hôn nhân.",
+        branch: "Đi tới Bước 7: Hệ thống đề xuất danh sách Chính sách.",
+        tip: "Muốn hiện chính sách Chủ DN/HKD (Upper HHB, Tax), chọn nghề nghiệp là 'Kinh doanh'."
+      },
+      {
+        id: "s7", phase: "p2", role: "sales", x: 540, y: 252, jump: "#step-7",
+        label: "7. Chọn Chính sách", sub: "PA & Non-PA thỏa mãn",
+        title: "7. Chọn Chính sách sản phẩm",
+        desc: "Chọn 1 chính sách phù hợp từ danh sách hệ thống đề xuất dựa trên WF 2.1 (bao gồm PA & Non-PA nếu có PDT còn hạn).",
+        branch: "Đi tới Bước 8: Nhập Workform 2.2.",
+        tip: "Nếu thiếu chính sách mong muốn, kiểm tra lại độ tuổi, địa chỉ & công việc."
+      },
+      {
+        id: "s8", phase: "p2", role: "sales", x: 540, y: 372, jump: "#step-8",
+        label: "8. Nhập WF 2.2", sub: "Công việc theo Chính sách → R2",
+        title: "8. Nhập Workform Công việc theo Chính sách (2.2)",
+        desc: "Nhập thông tin sản phẩm, Promotion code, hạn mức đề nghị và bấm Tiếp tục để đẩy lên LOS Round 2.",
+        branch: "Chuyển sang Bước 9: LOS kiểm tra Round 2.",
+        tip: "CẢNH BÁO: Sau khi nộp lên Round 2 KHÔNG THỂ thay đổi Chính sách!"
+      },
+      {
+        id: "s9", phase: "p2", role: "sys", gate: true, x: 540, y: 542, jump: "#step-9",
+        label: "◆ 9. LOS kiểm tra Round 2", sub: "Tính hạn mức • ~20s–2p",
+        title: "9. LOS kiểm tra Round 2 (Tính toán hạn mức)",
+        desc: "IL LOS tính toán hạn mức phê duyệt cho App dựa trên chính sách và thông tin thu nhập.",
+        branch: "Vi phạm → Dừng hồ sơ | Đạt Round 2 & KH đồng ý HM → Bước 10.1 (WF 3.1).",
+        tip: "Nếu bị hủy ở R2, xem ngay lý do tại mục Kết quả hệ thống."
+      },
+      {
+        id: "s10a", phase: "p3", role: "sales", x: 830, y: 12, jump: "#step-10-1",
+        label: "10.1. Nhập WF 3.1", sub: "Hạn mức & Sản phẩm (Chọn thẻ)",
+        title: "10.1. Nhập Workform Hạn mức & Sản phẩm (3.1)",
+        desc: "Chốt lại hạn mức đề nghị, chọn 1 trong 2 thẻ gợi ý (hoặc Danh sách thẻ), chọn Thẻ ảo & Thiết kế thẻ.",
+        branch: "Đi tới Bước 10.2: Nhập Workform 3.2.",
+        tip: "Cũng là điểm tiếp nhận khi bị CBQL return từ Bước 11."
+      },
+      {
+        id: "s10b", phase: "p3", role: "sales", x: 830, y: 132, jump: "#step-10-2",
+        label: "10.2. Nhập WF 3.2", sub: "Thông tin bổ sung + Chứng từ + PKYC",
+        title: "10.2. Nhập Workform Thông tin bổ sung (3.2) & Nộp CBQL",
+        desc: "Nhập thông tin bổ sung, upload đủ chứng từ theo chính sách và hoàn tất PKYC trên Mobile App trước khi bấm Nộp hồ sơ lên CBQL.",
+        branch: "Đủ chứng từ & PKYC → Bước 11 (CBQL duyệt). Cũng nhận CO return từ Bước 12.",
+        tip: "Upload file .zip nhớ chọn 'All Files'. Sau khi ấn Tiếp tục tại WF 3.2 không sửa được thẻ."
+      },
+      {
+        id: "s11", phase: "p3", role: "cbql", gate: true, x: 830, y: 295, jump: "#step-11",
+        label: "◆ 11. CBQL duyệt", sub: "TPKD / GĐCN theo hạn mức",
+        title: "11. CBQL duyệt hồ sơ",
+        desc: "CBQL kiểm tra thông tin & chứng từ rồi chọn: Nộp lên LOS / Yêu cầu bổ sung (CBQL return) / Hủy hồ sơ.",
+        branch: "CBQL return → Quay về Bước 10 | Đầy đủ → Bước 12 (LOS Round 3).",
+        tip: "UPL/OD ≤ 100tr: TPKD; > 100tr: GĐCN; CC: TPKD (cập nhật T4.2026: TPKD & GĐCN)."
+      },
+      {
+        id: "s12", phase: "p3", role: "sys", gate: true, x: 830, y: 470, jump: "#step-12",
+        label: "◆ 12. LOS Round 3", sub: "Thẩm định cuối (Data Check)",
+        title: "12. LOS kiểm tra Round 3 (Thẩm định có con người)",
+        desc: "Chuyên viên thẩm định kiểm tra hồ sơ. Có thể Approve, Từ chối, CO return bổ sung chứng từ hoặc Need Update CIF.",
+        branch: "CO return → Quay về Bước 10.2 (nộp lại lên thẳng LOS) | Approve → Bước 13.1 & 13.2.",
+        tip: "Theo dõi ghi chú CO tại mục 'Trạng thái trên LOS' và 'Lịch sử'."
+      },
+      {
+        id: "s13a", phase: "p4", role: "cbql", x: 690, y: 610, jump: "#step-13-1",
+        label: "13.1. CBQL xác nhận HS", sub: "Bắt buộc 100% CC/UPL/OD",
+        title: "13.1. CBQL xác nhận sau phê duyệt",
+        desc: "Cấp nào đã duyệt hồ sơ ở Bước 11 sẽ thực hiện xác nhận sau phê duyệt (áp dụng cho cả Thẻ tín dụng CC).",
+        branch: "Cùng với 13.2 hội tụ vào Bước 14 (Check điều kiện giải ngân).",
+        tip: "Tích chọn 'Hồ sơ cần xác nhận' để lọc nhanh."
+      },
+      {
+        id: "s13b", phase: "p4", role: "kh", x: 960, y: 610, jump: "#step-13-2",
+        label: "13.2. KH xác nhận HĐĐT", sub: "100% OTP • Đổi địa chỉ/thẻ",
+        title: "13.2. Khách hàng xác nhận Hợp đồng điện tử (OTP)",
+        desc: "KH truy cập Customer Portal (qua link Zalo hoặc CBBH gửi) để ký HĐ điện tử bằng OTP. Được đổi địa chỉ nhận thẻ và chọn lại thẻ nếu bị downgrade.",
+        branch: "Cùng với 13.1 hội tụ vào Bước 14 (Check điều kiện giải ngân).",
+        tip: "Có thể làm trước, song song hoặc sau Bước 13.1."
+      },
+      {
+        id: "s14", phase: "p4", role: "sys", gate: true, x: 830, y: 730, jump: "#step-14",
+        label: "◆ 14. Check ĐK giải ngân", sub: "Kiểm tra KSSV & LOS",
+        title: "14. Check điều kiện giải ngân",
+        desc: "Hệ thống kiểm tra điều kiện cuối (chế tài KSSV, trạng thái đóng LOS...) sau khi đủ cả 2 xác nhận CBQL và KH.",
+        branch: "Vi phạm → Dừng hồ sơ | Đạt → Bước 15 (Sinh thẻ / Giải ngân tự động).",
+        tip: "Nếu chờ lâu không chuyển bước, kiểm tra lại đã đủ CẢ 13.1 và 13.2 chưa."
+      },
+      {
+        id: "s15", phase: "p4", role: "sys", finale: true, x: 830, y: 845, jump: "#step-15",
+        label: "15. Sinh thẻ tức thì / Giải ngân tự động", sub: "TAT ~5–10s • Mở CIF/TKTT/NEO",
+        title: "15. Sinh thẻ tức thì / Giải ngân tự động",
+        desc: "Tự động Onboard khách hàng, mở CIF, TKTT, VPBank NEO, phát hành thẻ ảo/vật lý hoặc giải ngân UPL.",
+        branch: "Hoàn tất luồng! Theo dõi giao thẻ & kích hoạt tại Queue 'Sau phát hành thẻ'.",
+        tip: "Hướng dẫn KH đăng nhập VPBank NEO và kích hoạt thẻ ảo ngay tại điểm bán."
+      },
+    ];
+
+    const EDGES_DATA = [
+      { id: "e-login-1", source: "login", target: "s1" },
+      { id: "e-1-dup", source: "s1", target: "chk_dup" },
+      { id: "e-dup-stop", source: "chk_dup", target: "stop", label: "Trùng mọi SP CC/UPL/OD", kind: "reject" },
+      { id: "e-dup-fraud", source: "chk_dup", target: "chk_fraud", label: "≥ 1 SP không trùng" },
+      { id: "e-fraud-stop", source: "chk_fraud", target: "stop", label: "Vi phạm", kind: "reject" },
+      { id: "e-fraud-2", source: "chk_fraud", target: "s2", label: "Không vi phạm" },
+      { id: "e-2-3", source: "s2", target: "s3", label: "Nộp Universal R1" },
+      { id: "e-3-4", source: "s3", target: "s4" },
+      { id: "e-4-stop", source: "s4", target: "stop", label: "Vi phạm", kind: "reject" },
+      { id: "e-4-5", source: "s4", target: "s5", label: "Đạt R1 & Có HM PDT" },
+      { id: "e-4-6", source: "s4", target: "s6", label: "Đạt R1 & Ko có PDT" },
+      { id: "e-5-6", source: "s5", target: "s6" },
+      { id: "e-6-7", source: "s6", target: "s7" },
+      { id: "e-7-8", source: "s7", target: "s8" },
+      { id: "e-8-9", source: "s8", target: "s9" },
+      { id: "e-9-stop", source: "s9", target: "stop", label: "Vi phạm", kind: "reject" },
+      { id: "e-9-10a", source: "s9", target: "s10a", label: "Đạt R2 & KH đồng ý HM" },
+      { id: "e-10a-10b", source: "s10a", target: "s10b" },
+      { id: "e-10b-11", source: "s10b", target: "s11", label: "Đủ CT & PKYC > Nộp CBQL" },
+      { id: "e-11-10a", source: "s11", target: "s10a", label: "CBQL return", kind: "return" },
+      { id: "e-11-12", source: "s11", target: "s12", label: "Đầy đủ > Nộp LOS" },
+      { id: "e-12-10b", source: "s12", target: "s10b", label: "CO return", kind: "return" },
+      { id: "e-12-stop", source: "s12", target: "stop", label: "Vi phạm", kind: "reject" },
+      { id: "e-12-13a", source: "s12", target: "s13a", label: "Approve" },
+      { id: "e-12-13b", source: "s12", target: "s13b", label: "Approve" },
+      { id: "e-13a-14", source: "s13a", target: "s14" },
+      { id: "e-13b-14", source: "s13b", target: "s14" },
+      { id: "e-14-stop", source: "s14", target: "stop", label: "Vi phạm", kind: "reject" },
+      { id: "e-14-15", source: "s14", target: "s15", label: "Đạt" },
+    ];
+
+    function updateInspector(item) {
+      const m = ROLE_META[item.role];
+      const badge = document.getElementById("insp-badge");
+      badge.textContent = m.badge;
+      badge.style.backgroundColor = m.badgeBg;
+      document.getElementById("insp-title").textContent = item.title;
+      document.getElementById("insp-jump").setAttribute("href", item.jump);
+      document.getElementById("insp-desc").textContent = item.desc;
+      document.getElementById("insp-branch").innerHTML = "<strong>Nhánh rẽ / Bước tiếp:</strong> " + item.branch;
+      document.getElementById("insp-tip").innerHTML = "<strong>Lưu ý thực chiến:</strong> " + item.tip;
+    }
+
+    function FlowchartApp() {
+      const [selectedId, setSelectedId] = useState("s1");
+      const [phaseFilter, setPhaseFilter] = useState("all");
+      const [roleFilter, setRoleFilter] = useState("all");
+
+      useEffect(() => {
+        const pBtns = document.querySelectorAll(".rf-filter");
+        const rBtns = document.querySelectorAll(".rf-role");
+        const cleanups = [];
+
+        pBtns.forEach(btn => {
+          const fn = () => {
+            pBtns.forEach(b => { b.classList.remove("pill-active"); b.classList.add("bg-white", "text-vpb-slate"); });
+            rBtns.forEach(b => b.classList.remove("pill-active"));
+            btn.classList.add("pill-active");
+            btn.classList.remove("bg-white", "text-vpb-slate");
+            setRoleFilter("all");
+            setPhaseFilter(btn.getAttribute("data-filter"));
+          };
+          btn.addEventListener("click", fn);
+          cleanups.push([btn, fn]);
+        });
+
+        rBtns.forEach(btn => {
+          const fn = () => {
+            const targetRole = btn.getAttribute("data-role");
+            const active = btn.classList.contains("pill-active");
+            rBtns.forEach(b => b.classList.remove("pill-active"));
+            if (!active) {
+              btn.classList.add("pill-active");
+              setRoleFilter(targetRole);
+            } else {
+              setRoleFilter("all");
+            }
+          };
+          btn.addEventListener("click", fn);
+          cleanups.push([btn, fn]);
+        });
+
+        return () => cleanups.forEach(([el, fn]) => el.removeEventListener("click", fn));
+      }, []);
+
+      const nodes = NODES_DATA.map(item => {
+        const m = ROLE_META[item.role];
+        const isSelected = item.id === selectedId;
+        const dimPhase = phaseFilter !== "all" && item.phase !== "all" && item.phase !== phaseFilter;
+        const dimRole = roleFilter !== "all" && item.role !== roleFilter;
+        const isDimmed = dimPhase || dimRole;
+
+        return {
+          id: item.id,
+          position: { x: item.x, y: item.y },
+          data: {
+            label: e("div", { style: { textAlign: item.circle || item.pill ? "center" : "left", lineHeight: "1.32" } },
+              e("div", { style: { fontWeight: 700, fontSize: "11.5px", color: item.finale ? "#FFFFFF" : "#0E2841" } }, item.label),
+              e("div", { style: { fontSize: "10px", color: item.finale ? "#E6F5EC" : "#3C5468", marginTop: "2px" } }, item.sub)
+            )
+          },
+          style: {
+            width: item.circle ? 118 : (item.pill ? 140 : (item.finale ? 235 : 215)),
+            padding: item.circle ? "14px 8px" : "9px 11px",
+            borderRadius: item.circle ? "9999px" : (item.pill ? "9999px" : (item.gate ? "16px" : "11px")),
+            background: item.finale ? "linear-gradient(135deg, #00B353 0%, #018581 50%, #015DAA 100%)" : m.bg,
+            border: isSelected ? "2.5px solid #00B353" : (item.gate ? `2px dashed ${m.border}` : `2px solid ${m.border}`),
+            boxShadow: isSelected ? "0 10px 24px -4px rgba(0, 179, 83, 0.36)" : "0 2px 6px rgba(14,40,65,0.06)",
+            opacity: isDimmed ? 0.24 : 1,
+            transition: "all 0.2s ease",
+          }
+        };
+      });
+
+      const edges = EDGES_DATA.map(edge => {
+        const connected = edge.source === selectedId || edge.target === selectedId;
+        const src = NODES_DATA.find(n => n.id === edge.source);
+        const tgt = NODES_DATA.find(n => n.id === edge.target);
+        const dimPhase = phaseFilter !== "all" && src.phase !== phaseFilter && tgt.phase !== phaseFilter;
+        const dimRole = roleFilter !== "all" && src.role !== roleFilter && tgt.role !== roleFilter;
+        const isDimmed = dimPhase || dimRole;
+
+        let color = "#018581";
+        if (edge.kind === "reject") color = "#C43E1C";
+        if (edge.kind === "return") color = "#E08A1E";
+        if (connected) color = edge.kind === "reject" ? "#C43E1C" : (edge.kind === "return" ? "#E08A1E" : "#00B353");
+        if (isDimmed) color = "#CBD5E1";
+
+        return {
+          ...edge,
+          type: "smoothstep",
+          animated: connected || edge.kind === "return",
+          labelStyle: { fontSize: 9.5, fontWeight: 700, fill: edge.kind === "reject" ? "#C43E1C" : (edge.kind === "return" ? "#B96C09" : "#0E2841") },
+          labelBgStyle: { fill: "#FFFFFF", fillOpacity: 0.92 },
+          style: {
+            stroke: color,
+            strokeWidth: connected ? 2.6 : (edge.kind === "reject" ? 1.4 : 1.8),
+            strokeDasharray: edge.kind === "return" ? "6 4" : (edge.kind === "reject" ? "3 3" : undefined),
+            opacity: isDimmed ? 0.25 : 1,
+          },
+          markerEnd: {
+            type: MarkerType.ArrowClosed,
+            color,
+            width: 15,
+            height: 15,
+          }
+        };
+      });
+
+      const onNodeClick = useCallback((_, node) => {
+        setSelectedId(node.id);
+        const item = NODES_DATA.find(n => n.id === node.id);
+        if (item) updateInspector(item);
+      }, []);
+
+      return e(ReactFlow, {
+        nodes,
+        edges,
+        onNodeClick,
+        fitView: true,
+        fitViewOptions: { padding: 0.1 },
+        nodesDraggable: false,
+        nodesConnectable: false,
+        minZoom: 0.35,
+        maxZoom: 1.6,
+      },
+        e(Background, { color: "#DCE7ED", gap: 18 }),
+        e(Controls, { showInteractive: false }),
+        e(MiniMap, {
+          nodeColor: (n) => {
+            const item = NODES_DATA.find(x => x.id === n.id);
+            return item ? ROLE_META[item.role].border : "#00A651";
+          },
+          maskColor: "rgba(248, 250, 252, 0.75)",
+          style: { borderRadius: 8, border: "1px solid #DCE7ED" }
+        })
+      );
+    }
+
+    const rootEl = document.getElementById("rf-flow-root");
+    if (rootEl) createRoot(rootEl).render(e(FlowchartApp));
+  </script>
+
+</body></html>

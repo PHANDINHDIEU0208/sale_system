@@ -13,16 +13,20 @@ import {
   LogIn,
   LogOut,
   Menu,
+  PhoneCall,
   PlusCircle,
   Search,
   Shield,
+  Workflow,
   X,
 } from 'lucide-react';
 import { apiFetch, setAuthToken } from './lib/api';
 import { AuthPanel } from './components/AuthPanel';
+import { ContactsDirectoryView } from './components/ContactsDirectoryView';
 import { HomeAndSearch } from './components/HomeAndSearch';
 import { FaqDetailView } from './components/FaqDetailView';
 import { GoogleSheetsPanel } from './components/GoogleSheetsPanel';
+import { JarvisXGuideView } from './components/JarvisXGuideView';
 import {
   CreateRequestView,
   GuidedSupportView,
@@ -45,6 +49,8 @@ type ViewId =
   | 'home'
   | 'search'
   | 'faq-detail'
+  | 'jarvisx-guide'
+  | 'contacts'
   | 'guided'
   | 'create-request'
   | 'requests'
@@ -60,6 +66,8 @@ const VIEW_TITLES: Record<ViewId, string> = {
   home: 'Trang chủ & Tra cứu',
   search: 'Kết quả Tri thức',
   'faq-detail': 'Chi tiết Hướng dẫn',
+  'jarvisx-guide': 'Lưu đồ & Hướng dẫn JarvisX (Sale mới)',
+  contacts: 'Danh bạ Đầu mối & Thông tin Liên hệ',
   guided: 'Hỗ trợ theo Tình huống',
   'create-request': 'Tạo Yêu cầu Hỗ trợ',
   requests: 'Yêu cầu của tôi / Đơn vị',
@@ -154,6 +162,8 @@ export default function App() {
   const navItemsFrontline: { id: ViewId; label: string; Icon: typeof Home }[] = [
     { id: 'home', label: 'Trang chủ', Icon: Home },
     { id: 'search', label: 'Kho tri thức', Icon: BookOpen },
+    { id: 'jarvisx-guide', label: 'Lưu đồ & HD JarvisX', Icon: Workflow },
+    { id: 'contacts', label: 'Thông tin liên hệ', Icon: PhoneCall },
     { id: 'guided', label: 'Hỗ trợ tình huống', Icon: Compass },
     { id: 'create-request', label: 'Tạo yêu cầu', Icon: PlusCircle },
     { id: 'requests', label: 'Yêu cầu của tôi', Icon: ClipboardList },
@@ -170,7 +180,7 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
+    <div className="min-h-screen overflow-x-hidden bg-slate-50 text-slate-900">
       <div className="flex min-h-screen">
         {/* Desktop Sidebar (248px) */}
         <aside className="hidden w-[248px] shrink-0 flex-col border-r border-slate-200 bg-white lg:flex">
@@ -356,7 +366,7 @@ export default function App() {
           </header>
 
           {/* Viewport Container */}
-          <main className="mx-auto w-full max-w-[1160px] flex-1 px-4 py-6 lg:px-8 lg:py-8">
+          <main className="mx-auto w-full min-w-0 max-w-[1160px] flex-1 px-4 py-6 lg:px-8 lg:py-8">
             {(view === 'home' || view === 'search') && (
               <HomeAndSearch
                 mode={view}
@@ -381,6 +391,8 @@ export default function App() {
                   navigate('guided');
                 }}
                 onGoIncidents={() => navigate('incidents')}
+                onGoContacts={() => navigate('contacts')}
+                onGoJarvisGuide={() => navigate('jarvisx-guide')}
               />
             )}
 
@@ -404,13 +416,51 @@ export default function App() {
                   });
                   navigate('guided');
                 }}
+                onGoContacts={() => navigate('contacts')}
                 onRequireLogin={() => setShowAuthModal(true)}
+              />
+            )}
+
+            {view === 'contacts' && (
+              <ContactsDirectoryView
+                onOpenFaq={(faqId) => {
+                  setSelectedFaqId(faqId);
+                  navigate('faq-detail');
+                }}
+                onOpenKnowledgeSearch={(q, p, c) => {
+                  setSearchQuery(q);
+                  setSearchProduct(p || 'ALL');
+                  setSearchCategory(c || 'ALL');
+                  navigate('search');
+                }}
+                onGoGuided={(prefill) => {
+                  setRequestPrefill(prefill);
+                  navigate('guided');
+                }}
+                onGoJarvisGuide={() => navigate('jarvisx-guide')}
+              />
+            )}
+
+            {view === 'jarvisx-guide' && (
+              <JarvisXGuideView
+                onOpenKnowledgeSearch={(q, p, c) => {
+                  setSearchQuery(q);
+                  setSearchProduct(p || 'ALL');
+                  setSearchCategory(c || 'ALL');
+                  navigate('search');
+                }}
+                onGoContacts={() => navigate('contacts')}
+                onGoGuided={(prefill) => {
+                  setRequestPrefill(prefill);
+                  navigate('guided');
+                }}
               />
             )}
 
             {view === 'guided' && (
               <GuidedSupportView
                 prefill={requestPrefill}
+                onGoContacts={() => navigate('contacts')}
                 onProceedCreateRequest={(next) => {
                   setRequestPrefill(next);
                   navigate('create-request');
